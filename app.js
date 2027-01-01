@@ -55,7 +55,7 @@
     document.body.className = "";
     $("app").innerHTML = `
       <section class="band start">
-        ${mine.length ? `<h1>Your lists</h1><ul class="saved">${mine.map(({ id, list }) => `<li class="${A.armies.get(list.army).ga}"><button class="open" id="open-${id}" data-do="open" data-id="${id}"><b>${esc(list.name || A.armies.get(list.army).n)}</b>${esc(armyName(list))}, ${num(A.points(list).total)}/${num(list.limit)}</button><button id="copy-${id}" data-do="duplicate" data-id="${id}">Copy</button><button id="del-${id}" data-do="delete" data-id="${id}">Delete</button></li>`).join("")}</ul><h2>Start another</h2>` : "<h1>Pick an army</h1>"}
+        ${mine.length ? `<h1>Your lists</h1><ul class="saved">${mine.map(({ id, list }) => `<li class="${A.armies.get(list.army).ga}"><button class="open" id="open-${id}" data-do="open" data-id="${id}"><b>${esc(list.name || A.armies.get(list.army).n)}</b>${esc(armyName(list))}, ${num(A.points(list).total)}/${num(list.limit)}</button><button id="ren-${id}" data-do="rename" data-id="${id}">Rename</button><button id="copy-${id}" data-do="duplicate" data-id="${id}">Copy</button><button id="del-${id}" data-do="delete" data-id="${id}">Delete</button></li>`).join("")}</ul><h2>Start another</h2>` : "<h1>Pick an army</h1>"}
         <p><button id="import" data-do="import">Import a list</button></p>
         ${stale ? `<p class="bad">${stale} saved ${stale > 1 ? "lists use" : "list uses"} units that aren't in this version of the data, so can't be opened.</p>` : ""}
         <div class="setup">
@@ -173,7 +173,7 @@
     $("app").innerHTML = `
       <header>
         <nav><button id="home" data-do="home">All lists</button><button id="undo" data-do="undo"${undo.length ? "" : " disabled"}>Undo</button><button id="text" data-do="text">Copy as text</button></nav>
-        <div class="top"><div class="title"><input id="name" aria-label="List name" placeholder="${esc(army.n)}" maxlength="80" value="${esc(list.name)}"><p>${esc(armyName(list))}</p></div>
+        <div class="top"><div class="title"><label for="name">List name</label><input id="name" placeholder="Name this list" autocomplete="off" enterkeyhint="done" maxlength="80" value="${esc(list.name)}"><p>${esc(armyName(list))}</p></div>
         <div class="sum"><strong>${num(total)}</strong> of ${num(list.limit)} points</div></div>
         <div class="meter"><i style="width:${Math.min(100, (total / list.limit) * 100)}%"></i></div>
       </header>
@@ -267,6 +267,7 @@
   const actions = {
     start: (b) => create(A.newList(b.id, size, legends || undefined)),
     open: (b) => show(b.id),
+    rename: (b) => { show(b.id); $("name").focus(); $("name").select(); },
     home: () => show(null),
     duplicate: (b) => { const l = structuredClone(saved[b.id].list); l.name = `${l.name || A.armies.get(l.army).n} copy`; create(l); },
     delete: (b) => { const r = saved[b.id]; saved[b.id] = { id: b.id, t: Date.now(), gone: true }; undoDelete = r; keep(); draw(); $("toast").innerHTML = `List deleted. <button class="text" data-do="restore" style="color:inherit;pointer-events:auto">Undo</button>`; $("toast").className = "on"; clearTimeout(toastTimer); toastTimer = setTimeout(() => ($("toast").className = ""), 7000); },
@@ -332,6 +333,7 @@
     else if (t.id.startsWith("enh-")) { const [, key] = t.id.split("-"); change((l) => { const u = unitIn(l, key), tables = A.tablesFor(l, u); setEnhancement(u, tables.find((x) => t.id === `enh-${key}-${x.type.replace(/\W/g, "_")}`).type, v, tables); }); }
     else if (t.id.startsWith("gear-")) { const [, key, ...g] = t.id.split("-"); change((l) => { unitIn(l, key).g[g.join("-")] = v ? { [v]: 1 } : {}; }); }
   });
+  addEventListener("keydown", (e) => { if (e.target.id === "name" && e.key === "Enter") e.target.blur(); });
   $("picker").addEventListener("close", () => { picking = null; });
 
   draw();
