@@ -377,4 +377,23 @@
   $("picker").addEventListener("close", () => { picking = null; });
 
   draw();
+
+  // Browsers hold on to the page for a while, so look for a newer one on
+  // opening it or coming back to it. index.html names each file's version.
+  const versions = (doc) => [...doc.querySelectorAll("script[src],link[href]")].map((e) => e.getAttribute("src") || e.getAttribute("href")).join();
+  const mine = versions(document);
+  async function update() {
+    if (!location.protocol.startsWith("http") || document.hidden) return;
+    try {
+      const res = await fetch(location.href, { cache: "no-cache" });
+      if (!res.ok) return;
+      const live = versions(new DOMParser().parseFromString(await res.text(), "text/html"));
+      // Once for each version, and never under an open dialog, which may hold typing.
+      if (live === mine || sessionStorage.getItem("aos-update") === live || document.querySelector("dialog[open]")) return;
+      sessionStorage.setItem("aos-update", live);
+      location.reload();
+    } catch { /* offline, or storage blocked: carry on with this version */ }
+  }
+  addEventListener("visibilitychange", update);
+  update();
 }

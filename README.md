@@ -31,11 +31,14 @@ The app's export leaves out some things, such as the stages of a Seraphon Great 
 
 ```
 node scripts/build-data.mjs path/to/dump.json path/to/ids.json
+node scripts/stamp.mjs
 node --test
 ```
 
 This adds an id to `ids.json` for anything new. Keep that file: saved lists rely on the ids staying the same.
 
 If the trackers' colours change, run `node scripts/build-themes.mjs path/to/aos-trackers`.
+
+After changing any script or stylesheet, run `node scripts/stamp.mjs`. It updates the version of each file in `index.html`, so people get the new one straight away. `node --test` fails if you forget.
 
 An unofficial fan project. Warhammer Age of Sigmar belongs to Games Workshop.

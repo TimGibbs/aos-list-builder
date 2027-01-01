@@ -440,3 +440,8 @@ Scourge of Ghyran Grey Seer on Screaming Bell (1)
   assert.equal(notes.length, 1);
   has(notes, /only the latest points/);
 });
+
+test("index.html links the current version of every file", async () => {
+  const { page, stamp } = await import("./scripts/stamp.mjs");
+  assert.equal(page(), stamp(page()), "run node scripts/stamp.mjs");
+});
