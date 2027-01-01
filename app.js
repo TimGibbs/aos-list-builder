@@ -43,6 +43,14 @@
   let toastTimer;
   function toast(s) { $("toast").textContent = s; $("toast").className = "on"; clearTimeout(toastTimer); toastTimer = setTimeout(() => ($("toast").className = ""), 2600); }
 
+  // Each army has its tracker's colours, from themes.css.
+  const theme = (a) => { const n = A.armies.get(a.of?.[0] || a.id).n; return `t-${n.toLowerCase().replace(/[^a-z]+/g, "-")}`; };
+  function dress(a) {
+    document.body.className = a ? theme(a) : "";
+    document.querySelector("meta[name=theme-color]").content = getComputedStyle(document.body).getPropertyValue("--bg");
+  }
+  const FOOTER = "<footer>Unofficial fan tool. Warhammer and Age of Sigmar are trademarks of Games Workshop Ltd. This site is not affiliated with Games Workshop.</footer>";
+
   // ---------- Start page ----------
 
   let size = 2000, legends = false, season = D.seasons.at(-1).id;
@@ -53,12 +61,13 @@
     const mine = Object.values(saved).filter((r) => !r.gone && usable(r)).sort((a, b) => b.t - a.t);
     const stale = Object.values(saved).filter((r) => !r.gone && !usable(r)).length;
     const visible = D.armies.filter((a) => legends || !a.leg);
-    const button = (a, cls) => `<button id="army-${a.id}" class="${cls}" data-do="start" data-id="${a.id}">${esc(a.n)}</button>`;
-    document.body.className = "";
+    const button = (a, cls) => `<button id="army-${a.id}" class="${cls}" data-do="start" data-id="${a.id}">${cls ? `<b>${esc(a.n)}</b>` : esc(a.n)}</button>`;
+    dress();
     $("app").innerHTML = `
       <section class="band start">
-        ${mine.length ? `<h1>Your lists</h1><ul class="saved">${mine.map(({ id, list }) => `<li class="${A.armies.get(list.army).ga}"><button class="open" id="open-${id}" data-do="open" data-id="${id}"><b>${esc(list.name || A.armies.get(list.army).n)}</b>${esc(armyName(list))}, ${num(A.points(list).total)}/${num(list.limit)}${A.seasonOf(list).id === D.seasons.at(-1).id ? "" : `, ${A.seasonOf(list).id}`}</button><button id="ren-${id}" data-do="rename" data-id="${id}">Rename</button><button id="copy-${id}" data-do="duplicate" data-id="${id}">Copy</button><button id="del-${id}" data-do="delete" data-id="${id}">Delete</button></li>`).join("")}</ul><h2>Start another</h2>` : "<h1>Pick an army</h1>"}
-        <p><button id="import" data-do="import">Import a list</button></p>
+        <h1>List Builder</h1><p>Age of Sigmar 4th edition</p>
+        ${mine.length ? `<h2>Your lists</h2><ul class="saved">${mine.map(({ id, list }) => `<li class="card ${theme(A.armies.get(list.army))}"><button class="open" id="open-${id}" data-do="open" data-id="${id}"><b>${esc(list.name || A.armies.get(list.army).n)}</b>${esc(armyName(list))}, ${num(A.points(list).total)}/${num(list.limit)}${A.seasonOf(list).id === D.seasons.at(-1).id ? "" : `, ${A.seasonOf(list).id}`}</button><div class="acts"><button class="text" id="ren-${id}" data-do="rename" data-id="${id}">Rename</button><button class="text" id="copy-${id}" data-do="duplicate" data-id="${id}">Copy</button><button class="text" id="del-${id}" data-do="delete" data-id="${id}">Delete</button></div></li>`).join("")}</ul><h2>Start another</h2>` : "<h2>Start a list</h2>"}
+        <button id="import" data-do="import">Import a list</button>
         ${stale ? `<p class="bad">${stale} saved ${stale > 1 ? "lists use" : "list uses"} units that aren't in this version of the data, so can't be opened.</p>` : ""}
         <div class="setup">
           <label for="size">Points <select id="size">${[1000, 1500, 2000, 2500, 3000].map((n) => `<option${n === size ? " selected" : ""}>${n}</option>`).join("")}</select></label>
@@ -67,10 +76,10 @@
           <span class="mute">${esc([oldSeason(season), `App data version ${D.version}`].filter(Boolean).join(" "))}</span>
         </div>
       </section>
-      <section class="alliances">${["Order", "Chaos", "Death", "Destruction"].map((ga) => `<div class="alliance ${ga}"><h2>${ga}</h2>${visible.filter((a) => a.ga === ga && !a.of).map((a) => {
+      <main class="band">${["Chaos", "Death", "Destruction", "Order"].map((ga) => `<section class="alliance"><h2>${ga}</h2>${visible.filter((a) => a.ga === ga && !a.of).map((a) => {
         const renown = visible.filter((r) => r.of?.includes(a.id));
-        return `<div class="row">${button(a, "army")}${renown.length ? `<details><summary>${renown.length} ${renown.length > 1 ? "Armies" : "Army"} of Renown</summary>${renown.map((r) => button(r, "")).join("")}</details>` : ""}</div>`;
-      }).join("")}</div>`).join("")}</section>`;
+        return `<div class="card ${theme(a)}">${button(a, "army")}${renown.length ? `<details><summary>${renown.length} ${renown.length > 1 ? "Armies" : "Army"} of Renown</summary><div>${renown.map((r) => button(r, "")).join("")}</div></details>` : ""}</div>`;
+      }).join("")}</section>`).join("")}</main>${FOOTER}`;
   }
 
   // ---------- The open list ----------
@@ -175,7 +184,7 @@
     const todo = issues.filter((i) => i.level === "todo").length;
     const status = errors ? `${errors} ${errors > 1 ? "rules" : "rule"} broken` : over > 0 ? "Over the points limit" : todo ? `${todo} ${todo > 1 ? "things" : "thing"} left to do` : "Valid list";
     const openRegiment = list.regiments.length < A.MAX_REGIMENTS;
-    document.body.className = army.ga;
+    dress(army);
     $("app").innerHTML = `
       <header>
         <nav><button id="home" data-do="home">All lists</button><button id="undo" data-do="undo"${undo.length ? "" : " disabled"}>Undo</button><button id="text" data-do="text">Copy as text</button></nav>
@@ -196,7 +205,7 @@
           ${list.regiments.length ? `<button id="add-aux" data-do="pick" data-what="aux">Add an auxiliary unit${nextAux(list) ? ` (+${nextAux(list)})` : ""}</button>` : ""}
           ${!r && c.renown.length ? `<button id="add-renown" data-do="pick" data-what="renown">Add a Regiment of Renown</button>` : ""}
         </div>
-      </div><aside>${side(list)}</aside></main>`;
+      </div><aside>${side(list)}</aside></main>${FOOTER}`;
   }
 
   function draw() {
@@ -276,7 +285,7 @@
     rename: (b) => { show(b.id); $("name").focus(); $("name").select(); },
     home: () => show(null),
     duplicate: (b) => { const l = structuredClone(saved[b.id].list); l.name = `${l.name || A.armies.get(l.army).n} copy`; create(l); },
-    delete: (b) => { const r = saved[b.id]; saved[b.id] = { id: b.id, t: Date.now(), gone: true }; undoDelete = r; keep(); draw(); $("toast").innerHTML = `List deleted. <button class="text" data-do="restore" style="color:inherit;pointer-events:auto">Undo</button>`; $("toast").className = "on"; clearTimeout(toastTimer); toastTimer = setTimeout(() => ($("toast").className = ""), 7000); },
+    delete: (b) => { const r = saved[b.id]; saved[b.id] = { id: b.id, t: Date.now(), gone: true }; undoDelete = r; keep(); draw(); $("toast").innerHTML = `List deleted. <button class="text" data-do="restore" style="pointer-events:auto">Undo</button>`; $("toast").className = "on"; clearTimeout(toastTimer); toastTimer = setTimeout(() => ($("toast").className = ""), 7000); },
     restore: () => { if (undoDelete) { saved[undoDelete.id] = { ...undoDelete, t: Date.now() }; keep(); undoDelete = null; $("toast").className = ""; draw(); } },
     undo: () => { const u = undo.pop(); if (u) commit(u.list); },
     text: showText,

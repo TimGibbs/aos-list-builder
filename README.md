@@ -22,7 +22,8 @@ The app's export leaves out some things, such as the stages of a Seraphon Great 
 | --- | --- |
 | `data.js` | Names, points, stats, keywords and list-building limits, with our own ids. No rules text. |
 | `rules.js` | The list-building rules, and reading and writing lists as text. No page code. |
-| `app.js`, `index.html`, `style.css` | The page. |
+| `app.js`, `index.html`, `style.css` | The page. It has the same look as [aos-trackers](https://github.com/TimGibbs/aos-trackers). |
+| `themes.css` | Each faction's colours, made from aos-trackers by `scripts/build-themes.mjs`. |
 | `rules.test.mjs` | Tests for the rules. |
 | `scripts/build-data.mjs` | Makes `data.js` from the app's data dump and the list of our ids, neither of which is kept here. |
 
@@ -34,5 +35,7 @@ node --test
 ```
 
 This adds an id to `ids.json` for anything new. Keep that file: saved lists rely on the ids staying the same.
+
+If the trackers' colours change, run `node scripts/build-themes.mjs path/to/aos-trackers`.
 
 An unofficial fan project. Warhammer Age of Sigmar belongs to Games Workshop.
