@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AoS list builder</title>
+<meta name="description" content="Army list builder for Warhammer Age of Sigmar, General's Handbook 2026-27. Blocks choices that break a rule, and imports and exports lists in the official app's layout.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya+Sans:wght@400;500;700;800&family=Grenze:wght@600;700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app"><p class="wait">Loading the army data…</p></div>
+<dialog id="picker" aria-labelledby="picker-title"></dialog>
+<div id="toast" role="status"></div>
+<script src="data.js"></script>
+<script src="rules.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
