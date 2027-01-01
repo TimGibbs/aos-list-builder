@@ -141,8 +141,8 @@ test("Scourge of Aqshy and printed warscrolls of a unit don't mix", () => {
 });
 
 test("last season's rules and Legends are left out", () => {
-  assert.ok(!D.units.some((u) => /Scourge of Ghyran/.test(u.n)));
   const l = start("Stormcast Eternals");
+  assert.ok(!A.choices(l).units.some((u) => /Scourge of Ghyran/.test(u.n)));
   assert.ok(!A.choices(l).units.some((u) => u.leg));
   assert.ok(A.choices({ ...l, legends: true }).units.some((u) => u.leg));
 });
@@ -281,15 +281,15 @@ test("every named unit and option in the data exists", () => {
 test("random building through allowed changes never breaks a rule", () => {
   let seed = 7;
   const rnd = (n) => (seed = (seed * 48271) % 2147483647) % n;
-  for (const a of D.armies) {
-    const l = A.newList(a.id, 2000);
+  for (const a of D.armies) for (const { id: season } of D.seasons) {
+    const l = A.newList(a.id, 2000, undefined, season);
     const pool = A.choices(l).units;
     for (let i = 0; i < 40; i++) {
-      const u = pool[rnd(pool.length)], how = rnd(4), r = l.regiments[rnd(l.regiments.length || 1)];
+      const u = pool[rnd(pool.length)], how = rnd(4), which = rnd(99), r = l.regiments[rnd(l.regiments.length || 1)];
       const some = A.everyUnit(l)[rnd(A.everyUnit(l).length || 1)];
       const change = how === 0 && A.isHero(u) ? (x) => A.addRegiment(x, u.id)
         : how === 1 ? (x) => A.addAux(x, u.id)
-        : how === 2 && some ? (x) => { const t = A.tablesFor(x, some)[0]; if (t) A.everyUnit(x).find((y) => y.key === some.key).e.push(t.o[rnd(t.o.length)].id); }
+        : how === 2 && some ? (x) => { const t = A.tablesFor(x, some)[0]; if (t) A.everyUnit(x).find((y) => y.key === some.key).e.push(t.o[which % t.o.length].id); }
         : r && ((x) => A.addMember(x, r.key, u.id));
       if (change && !A.blocked(l, change)) change(l);
     }
@@ -367,32 +367,76 @@ test("the older and phone layouts are read too", () => {
 });
 
 test("import says what it couldn't read, and keeps the rest", () => {
-  const { list, notes } = A.parse(EXPORT.replace("Arch-Warlock (140)", "Arch-Warlock (140)\nRat King (90)\n• Big Hat").replace("2026-27", "2024-25").replace("• Foulhide", "• Shiny Hat"));
+  const { list, notes } = A.parse(EXPORT.replace("Arch-Warlock (140)", "Arch-Warlock (140)\nRat King (90)\n• Big Hat").replace("2026-27", "2030-31").replace("• Foulhide", "• Shiny Hat"));
   has(notes, /Couldn't find "Rat King"/);
   has(notes, /Couldn't find "Shiny Hat" for Verminlord Warpseer/);
-  has(notes, /2024-25/);
+  has(notes, /2030-31/);
   assert.equal(list.regiments[1].units.length, 1);
   for (const s of ["", "hello", "{}", "A | B\nRegiment 1\nClanrats"]) assert.ok(A.parse(s).error, s);
 });
 
 test("every unit, option, lore and Regiment of Renown survives export and import", () => {
-  for (const a of D.armies) {
-    const l = A.newList(a.id, 2000, true), c = A.choices(l);
+  for (const a of D.armies) for (const { id: season } of D.seasons) {
+    const l = A.newList(a.id, 2000, true, season), c = A.choices(l);
     l.name = "1/2 and | half";
     for (const u of c.units) if (A.isHero(u)) A.addRegiment(l, u.id); else A.addAux(l, u.id);
     for (const u of A.everyUnit(l)) {
       if (!A.unitOf(u).one) A.setReinforced(l, u.key, true);
       for (const g of A.gearFor(l, u)) u.g[g.id] = { [g.o.at(-1).id]: A.gearMax(g, u) };
-      for (const t of A.tablesFor(l, u)) u.e.push(t.o.at(-1).id);
+      for (const t of new Map(A.tablesFor(l, u).map((t) => [t.type, t])).values()) u.e.push(t.o.at(-1).id);
     }
     for (const f of [...c.renown, null]) {
       if (f) A.setRenown(l, f.id); else A.setRenown(l, null);
       const i = f ? c.renown.indexOf(f) : 0, at = (x) => x[i % x.length]?.id || null;
-      l.formation = at(c.formations); l.terrain = at(c.terrain); l.cards = [at(c.cards), c.cards[(i + 1) % c.cards.length].id];
+      l.formation = at(c.formations); l.terrain = at(c.terrain); l.cards = c.cards.length ? [at(c.cards), c.cards[(i + 1) % c.cards.length].id] : [];
       for (const k in l.lores) l.lores[k] = at(c[k]);
       const text = A.text(l), back = A.parse(text);
       assert.deepEqual(back.notes, [], `${a.n}, ${f?.n}`);
       assert.equal(A.text(back.list), text);
     }
   }
+});
+
+test("each season has its own rules and options", () => {
+  const list = (season) => A.newList(army("Skaven"), 2000, undefined, season);
+  const names = (l, k) => A.choices(l)[k].map((r) => r.n);
+  const [l24, l25, l26] = ["2024-25", "2025-26", "2026-27"].map(list);
+  const seasonal = (l, which) => names(l, "units").some((n) => n.startsWith(`Scourge of ${which}`));
+  assert.deepEqual([l24, l25, l26].map((l) => [seasonal(l, "Ghyran"), seasonal(l, "Aqshy")]), [[false, false], [true, false], [false, true]]);
+  assert.deepEqual([l24, l25, l26].map((l) => A.choices(l).cards.length), [0, 6, 7]);
+  for (const l of [l24, l25, l26]) for (let i = 0; i < 3; i++) aux(l, "Clanrats");
+  assert.deepEqual([l24, l25, l26].map((l) => A.points(l).surcharge), [0, 60, 60]);
+  // Only units and Regiments of Renown cost points in 2024-25.
+  for (const a of D.armies) {
+    const c = A.choices(A.newList(a.id, 2000, true, "2024-25"));
+    for (const o of [...c.formations, ...c.terrain, ...c.spell, ...c.prayer, ...c.manifestation, ...c.tables.flatMap((t) => t.o)]) assert.ok(!o.p, `${a.n}: ${o.n}`);
+  }
+});
+
+test("changing season drops picks it doesn't have and flags its units", () => {
+  const l = A.newList(army("Skaven"), 2000, undefined, "2025-26");
+  lead(l, "Scourge of Ghyran Grey Seer on Screaming Bell");
+  l.cards = A.choices(l).cards.slice(0, 2).map((c) => c.id);
+  none(l);
+  A.setSeason(l, "2026-27");
+  assert.deepEqual(l.cards, []);
+  has(errors(l), /isn't in the 2026-27 season/);
+  // Lists from before there was a choice.
+  delete l.season;
+  assert.equal(A.seasonOf(l).id, "2026-27");
+});
+
+test("import picks up the season", () => {
+  const { list, notes } = A.parse(`2000/2000 pts
+Grand Alliance Chaos | Skaven
+General's Handbook 2025-26
+Battle Tactics Cards: Intercept and Recover and Master The Paths
+-----
+General's Regiment
+Scourge of Ghyran Grey Seer on Screaming Bell (1)
+• General`);
+  assert.equal(list.season, "2025-26");
+  assert.equal(list.cards.length, 2);
+  assert.equal(notes.length, 1);
+  has(notes, /only the latest points/);
 });

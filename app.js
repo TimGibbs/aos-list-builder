@@ -45,7 +45,9 @@
 
   // ---------- Start page ----------
 
-  let size = 2000, legends = false;
+  let size = 2000, legends = false, season = D.seasons.at(-1).id;
+  const seasonSelect = (id, value) => `<select id="${id}">${[...D.seasons].reverse().map((s) => `<option value="${s.id}"${s.id === value ? " selected" : ""}>${s.id}</option>`).join("")}</select>`;
+  const oldSeason = (id) => (id === D.seasons.at(-1).id ? "" : "Older seasons use today's points and battletomes, as the app data doesn't keep the old ones.");
   const armyName = (list) => { const a = A.armies.get(list.army); return a.of ? `${a.n}, ${a.of.map((id) => A.armies.get(id).n).join(" or ")}` : a.n; };
   function startPage() {
     const mine = Object.values(saved).filter((r) => !r.gone && usable(r)).sort((a, b) => b.t - a.t);
@@ -55,13 +57,14 @@
     document.body.className = "";
     $("app").innerHTML = `
       <section class="band start">
-        ${mine.length ? `<h1>Your lists</h1><ul class="saved">${mine.map(({ id, list }) => `<li class="${A.armies.get(list.army).ga}"><button class="open" id="open-${id}" data-do="open" data-id="${id}"><b>${esc(list.name || A.armies.get(list.army).n)}</b>${esc(armyName(list))}, ${num(A.points(list).total)}/${num(list.limit)}</button><button id="ren-${id}" data-do="rename" data-id="${id}">Rename</button><button id="copy-${id}" data-do="duplicate" data-id="${id}">Copy</button><button id="del-${id}" data-do="delete" data-id="${id}">Delete</button></li>`).join("")}</ul><h2>Start another</h2>` : "<h1>Pick an army</h1>"}
+        ${mine.length ? `<h1>Your lists</h1><ul class="saved">${mine.map(({ id, list }) => `<li class="${A.armies.get(list.army).ga}"><button class="open" id="open-${id}" data-do="open" data-id="${id}"><b>${esc(list.name || A.armies.get(list.army).n)}</b>${esc(armyName(list))}, ${num(A.points(list).total)}/${num(list.limit)}${A.seasonOf(list).id === D.seasons.at(-1).id ? "" : `, ${A.seasonOf(list).id}`}</button><button id="ren-${id}" data-do="rename" data-id="${id}">Rename</button><button id="copy-${id}" data-do="duplicate" data-id="${id}">Copy</button><button id="del-${id}" data-do="delete" data-id="${id}">Delete</button></li>`).join("")}</ul><h2>Start another</h2>` : "<h1>Pick an army</h1>"}
         <p><button id="import" data-do="import">Import a list</button></p>
         ${stale ? `<p class="bad">${stale} saved ${stale > 1 ? "lists use" : "list uses"} units that aren't in this version of the data, so can't be opened.</p>` : ""}
         <div class="setup">
           <label for="size">Points <select id="size">${[1000, 1500, 2000, 2500, 3000].map((n) => `<option${n === size ? " selected" : ""}>${n}</option>`).join("")}</select></label>
+          <label for="season">Season ${seasonSelect("season", season)}</label>
           <label for="legends"><input type="checkbox" id="legends"${legends ? " checked" : ""}> Allow Warhammer Legends</label>
-          <span class="mute">${esc(D.season)}, app data version ${D.version}</span>
+          <span class="mute">${esc([oldSeason(season), `App data version ${D.version}`].filter(Boolean).join(" "))}</span>
         </div>
       </section>
       <section class="alliances">${["Order", "Chaos", "Death", "Destruction"].map((ga) => `<div class="alliance ${ga}"><h2>${ga}</h2>${visible.filter((a) => a.ga === ga && !a.of).map((a) => {
@@ -143,15 +146,17 @@
   }
 
   function side(list) {
-    const c = A.choices(list), army = A.armies.get(list.army);
+    const c = A.choices(list), army = A.armies.get(list.army), cardLimit = A.seasonOf(list).cards || 0;
     const lores = Object.keys(LORES).filter((k) => c[k].length);
     return `<h2>Army choices</h2>
       ${c.formations.length ? choose("formation", "Battle formation", [{ o: c.formations }], list.formation, (l, id) => { l.formation = id; }) : ""}
       ${lores.map((k) => choose(k, LORES[k], [{ o: c[k] }], list.lores[k], (l, id) => { l.lores[k] = id; })).join("")}
       ${c.terrain.length ? choose("terrain", "Faction terrain", [{ o: c.terrain }], list.terrain, (l, id) => { l.terrain = id; }) : ""}
-      <fieldset><legend>Battle tactics cards (${list.cards.length} of ${D.cardLimit})</legend>${c.cards.map((x) => { const on = list.cards.includes(x.id); return `<label class="tick" for="card-${x.id}"><input type="checkbox" id="card-${x.id}" data-card="${x.id}"${on ? " checked" : ""}${!on && list.cards.length >= D.cardLimit ? " disabled" : ""}>${esc(x.n)}</label>`; }).join("")}</fieldset>
+      ${cardLimit ? `<fieldset><legend>Battle tactics cards (${list.cards.length} of ${cardLimit})</legend>${c.cards.map((x) => { const on = list.cards.includes(x.id); return `<label class="tick" for="card-${x.id}"><input type="checkbox" id="card-${x.id}" data-card="${x.id}"${on ? " checked" : ""}${!on && list.cards.length >= cardLimit ? " disabled" : ""}>${esc(x.n)}</label>`; }).join("")}</fieldset>` : ""}
       ${list.army === A.SERAPHON ? `<fieldset><legend>Great Plan</legend><small>Pick 3 stages from the battletome. The app data doesn't list them, so these aren't checked.</small>${[0, 1, 2].map((i) => `<input id="stage-${i}" data-stage="${i}" aria-label="Stage ${i + 1}" placeholder="Stage ${i + 1}" value="${esc(list.stages[i])}">`).join("")}</fieldset>` : ""}
       <hr>
+      <label class="field" for="list-season"><span>Season</span>${seasonSelect("list-season", A.seasonOf(list).id)}</label>
+      ${oldSeason(A.seasonOf(list).id) ? `<small>${esc(oldSeason(A.seasonOf(list).id))}</small>` : ""}
       <label class="field" for="limit"><span>Points limit</span><input id="limit" type="number" inputmode="numeric" min="100" max="20000" step="50" value="${list.limit}"></label>
       ${army.leg ? "" : `<label class="tick" for="use-legends"><input type="checkbox" id="use-legends"${list.legends ? " checked" : ""}>Allow Warhammer Legends</label>`}
       ${totals(list)}`;
@@ -162,6 +167,7 @@
     return rows.length > 1 ? `<hr><div>${rows.map(([n, v]) => `<div class="line" style="display:flex;justify-content:space-between"><span>${n}</span><span>${num(v)}</span></div>`).join("")}</div>` : "";
   }
 
+  const nextAux = (list) => A.surcharge(list, list.aux.length + 1) - A.surcharge(list);
   function listPage(list) {
     const army = A.armies.get(list.army), c = A.choices(list), total = A.points(list).total;
     const over = total - list.limit, issues = A.check(list), hints = A.hints(list), errors = issues.filter((i) => i.level === "error").length;
@@ -184,10 +190,10 @@
         ${r ? `<section class="reg"><div class="head"><h3>${esc(r.n)}</h3><span>${num(A.points(list).renown)} points</span></div>${list.renown.units.map((u) => unitRow(list, u, "renown")).join("")}
           ${r.u.filter((x) => !x.min).map((x) => { const on = list.renown.units.some((u) => u.id === x.id); return `<label class="tick" for="ren-${x.id}"><input type="checkbox" id="ren-${x.id}" data-ren="${x.id}"${on ? " checked" : ""}>${esc(x.n)}${x.p ? ` (${x.p})` : ""}</label>`; }).join("")}
           <button class="text" id="rm-renown" data-do="no-renown">Remove Regiment of Renown</button></section>` : ""}
-        ${list.aux.length ? `<section class="reg"><div class="head"><h3>Auxiliary units</h3><span>${A.surcharge(list.aux.length) ? `+${A.surcharge(list.aux.length)} points` : ""}</span></div>${list.aux.map((u) => unitRow(list, u, "aux")).join("")}</section>` : ""}
+        ${list.aux.length ? `<section class="reg"><div class="head"><h3>Auxiliary units</h3><span>${A.surcharge(list) ? `+${A.surcharge(list)} points` : ""}</span></div>${list.aux.map((u) => unitRow(list, u, "aux")).join("")}</section>` : ""}
         <div class="new">
           <button class="main" id="add-regiment" data-do="pick" data-what="regiment"${openRegiment ? "" : " disabled"}>${openRegiment ? "Add a regiment" : "5 regiments, the most allowed"}</button>
-          ${list.regiments.length ? `<button id="add-aux" data-do="pick" data-what="aux">Add an auxiliary unit${list.aux.length ? ` (+${20 * list.aux.length})` : ""}</button>` : ""}
+          ${list.regiments.length ? `<button id="add-aux" data-do="pick" data-what="aux">Add an auxiliary unit${nextAux(list) ? ` (+${nextAux(list)})` : ""}</button>` : ""}
           ${!r && c.renown.length ? `<button id="add-renown" data-do="pick" data-what="renown">Add a Regiment of Renown</button>` : ""}
         </div>
       </div><aside>${side(list)}</aside></main>`;
@@ -219,7 +225,7 @@
     const list = current(), c = A.choices(list), words = find.toLowerCase().split(/\s+/).filter(Boolean);
     const hit = (s) => words.every((w) => s.toLowerCase().includes(w));
     const left = list.limit - A.points(list).total;
-    const over = (r) => { const cost = (r.p || 0) + (picking === "aux" ? 20 * list.aux.length : 0); return cost > left && cost ? `Takes you ${num(cost - left)} over` : ""; };
+    const over = (r) => { const cost = (r.p || 0) + (picking === "aux" ? nextAux(list) : 0); return cost > left && cost ? `Takes you ${num(cost - left)} over` : ""; };
     const row = (r, sub, points, why) => `<button id="pick-${r.id}" data-do="take" data-id="${r.id}"${why ? " disabled" : ""}><span>${esc(r.n.replace(/ \(Hero\)$/, ""))}<small>${esc(why || [sub, over(r)].filter(Boolean).join(". "))}</small></span><span>${points}</span></button>`;
     const act = { regiment: A.addRegiment, aux: A.addAux, renown: A.setRenown }[picking] || ((l, id) => A.addMember(l, picking, id));
     let rows;
@@ -265,7 +271,7 @@
   // ---------- Events ----------
 
   const actions = {
-    start: (b) => create(A.newList(b.id, size, legends || undefined)),
+    start: (b) => create(A.newList(b.id, size, legends || undefined, season)),
     open: (b) => show(b.id),
     rename: (b) => { show(b.id); $("name").focus(); $("name").select(); },
     home: () => show(null),
@@ -322,6 +328,8 @@
   addEventListener("change", (e) => {
     const t = e.target, v = t.value || null;
     if (t.id === "size") size = +t.value;
+    else if (t.id === "season") { season = t.value; draw(); }
+    else if (t.id === "list-season") change((l) => A.setSeason(l, t.value));
     else if (t.id === "legends") { legends = t.checked; draw(); }
     else if (t.id === "limit") { const n = Math.round(+t.value); if (n >= 100 && n <= 20000) change((l) => { l.limit = n; }); else draw(); }
     else if (t.id === "use-legends") change((l) => { l.legends = t.checked; });

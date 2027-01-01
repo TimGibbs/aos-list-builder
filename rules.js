@@ -1,8 +1,8 @@
-// The list-building rules: Army Composition 2026-27 plus each army's own limits.
+// The list-building rules: each season's Army Composition plus each army's own limits.
 // No page code here, so the tests can run it in Node. Needs data.js first.
 //
 // A list looks like this (units always carry a unique `key`):
-//   { army, limit, legends, formation, general, terrain, lores: {spell, prayer, manifestation},
+//   { army, season, limit, legends, formation, general, terrain, lores: {spell, prayer, manifestation},
 //     regiments: [{ key, units: [leader, ...] }], aux: [unit],
 //     renown: { id, units: [unit] }, cards: [id], stages: [text, text, text] }
 //   unit: { key, id, x2: reinforced, e: [enhancement ids], g: { gearGroupId: { optionId: count } } }
@@ -12,7 +12,11 @@
   const armies = index(D.armies), units = index(D.units), renown = index(D.renown);
   const armyId = (n) => D.armies.find((a) => a.n === n)?.id;
   const IRONJAWZ = armyId("Ironjawz"), KRULEBOYZ = armyId("Kruleboyz"), SERAPHON = armyId("Seraphon");
-  const MAX_REGIMENTS = 5, SURCHARGE = 20;
+  const MAX_REGIMENTS = 5;
+  // Lists saved before there was a choice of season were for this one.
+  const FIRST = "2026-27", latest = D.seasons.at(-1);
+  const seasonOf = (list) => D.seasons.find((s) => s.id === (list.season || FIRST)) || latest;
+  const inSeason = (r, s) => !r.s || r.s.includes(s.id);
   const GODLINGS = ["Dexcessa, the Talon of Slaanesh", "Synessa, the Voice of Slaanesh"];
 
   const has = (l, v) => !!l && l.includes(v);
@@ -25,7 +29,7 @@
   const family = (d) => d.b.replace(/ \(Hero\)$/, "");
   const compulsory = (d) => (d.o || []).filter((o) => o.q === "one");
 
-  const inArmy = (d, list) => has(d.f, list.army) && (!d.leg || list.legends);
+  const inArmy = (d, list) => has(d.f, list.army) && (!d.leg || list.legends) && inSeason(d, seasonOf(list));
   const isWarmaster = (d, army) => has(d.k, "Warmaster") || has(army.warmasters, d.n);
 
   const fielded = (list) => [...list.regiments.flatMap((r) => r.units), ...list.aux];
@@ -34,24 +38,41 @@
   // ---------- What an army can pick from ----------
 
   const open = (l, list) => (l || []).filter((r) => !r.leg || list.legends);
+  // An army's options in one season. Only units and Regiments of Renown cost points
+  // in 2024-25, so the rest lose their price there.
+  const views = new Map();
+  function view(army, season) {
+    const id = `${army} ${season.id}`, a = armies.get(army);
+    const price = (r) => (season.free ? { ...r, p: undefined } : r);
+    const now = (l) => (l || []).filter((r) => inSeason(r, season));
+    const table = (t, universal) => ({ ...t, universal, o: t.o.map(price) });
+    if (!views.has(id)) views.set(id, {
+      formations: now(a.formations).map(price),
+      terrain: now(a.terrain).map(price),
+      tables: [...now(a.tables).map((t) => table(t, false)), ...now(D.tables).map((t) => table(t, true))],
+      lores: [...now(a.lores), ...now(D.lores)].map(price),
+      cards: now(D.cards),
+      renown: now(D.renown).filter((r) => has(r.f, army))
+    });
+    return views.get(id);
+  }
   function choices(list) {
-    const a = armies.get(list.army);
-    const lores = [...(a.lores || []), ...D.lores];
+    const a = view(list.army, seasonOf(list)), { lores } = a;
     return {
       formations: open(a.formations, list),
       terrain: open(a.terrain, list),
       spell: lores.filter((l) => l.kind === "spell"),
       prayer: lores.filter((l) => l.kind === "prayer"),
       manifestation: lores.filter((l) => l.kind === "manifestation"),
-      tables: [...open(a.tables, list), ...D.tables],
-      cards: D.cards,
-      renown: D.renown.filter((r) => has(r.f, list.army) && (!r.leg || list.legends)),
+      tables: open(a.tables, list),
+      cards: a.cards,
+      renown: open(a.renown, list),
       units: D.units.filter((u) => inArmy(u, list))
     };
   }
 
   function canTake(table, d, universalOk = true) {
-    if (has(d.k, "Unique") || (!universalOk && D.tables.includes(table))) return false;
+    if (has(d.k, "Unique") || (!universalOk && table.universal)) return false;
     if (table.x?.some((k) => has(d.k, k))) return false;
     if (table.w) return table.w.includes(d.b);
     return !table.k?.length || table.k.some((k) => has(d.k, k));
@@ -68,7 +89,7 @@
   // ---------- Points ----------
 
   const unitPoints = (u) => (unitOf(u).p || 0) * (u.x2 ? 2 : 1);
-  const surcharge = (n) => (n ? (SURCHARGE * n * (n - 1)) / 2 : 0);
+  const surcharge = (list, n = list.aux.length) => (n ? ((seasonOf(list).surcharge || 0) * n * (n - 1)) / 2 : 0);
   const enhancementPoints = (list, u) => {
     const all = choices(list).tables.flatMap((t) => t.o);
     return (u.e || []).reduce((n, id) => n + (all.find((o) => o.id === id)?.p || 0), 0);
@@ -80,7 +101,7 @@
     const r = list.renown && renown.get(list.renown.id);
     const parts = {
       units: fielded(list).reduce((n, u) => n + unitPoints(u), 0),
-      surcharge: surcharge(list.aux.length),
+      surcharge: surcharge(list),
       renown: r ? r.p + list.renown.units.reduce((n, u) => n + (r.u.find((x) => x.id === u.id)?.p || 0), 0) : 0,
       enhancements: everyUnit(list).flatMap((u) => u.e || []).reduce((n, id) => n + (extras.get(id) || 0), 0),
       formation: p(c.formations, list.formation),
@@ -93,7 +114,7 @@
   // ---------- Regiments ----------
 
   function optionTakes(o, d, list) {
-    if (o.rf && o.rf !== list.army) return false;
+    if ((o.rf && o.rf !== list.army) || !inSeason(o, seasonOf(list))) return false;
     if (o.f && !has(d.f, o.f)) return false;
     if (o.w && o.w !== d.b) return false;
     return !o.k?.some((k) => !has(d.k, k)) && !o.x?.some((k) => has(d.k, k));
@@ -126,7 +147,7 @@
   // "warn": over the points limit, which is allowed while building but isn't legal.
   // `n` is how badly, so that blocked() can tell if a change makes it worse.
   function check(list) {
-    const army = armies.get(list.army);
+    const army = armies.get(list.army), season = seasonOf(list), cardLimit = season.cards || 0;
     const out = [];
     const add = (level, id, msg, at, n = 1) => out.push({ level, id, msg, at, n });
     const error = (...a) => add("error", ...a), todo = (...a) => add("todo", ...a);
@@ -180,7 +201,7 @@
     // Every unit
     for (const u of all) {
       const d = unitOf(u);
-      if (!inArmy(d, list)) error(`army:${u.key}`, d.leg && has(d.f, list.army) ? `${d.n} is a Warhammer Legends unit` : `${d.n} can't be in ${army.n}`, u.key);
+      if (!inArmy(d, list)) error(`army:${u.key}`, has(d.f, list.army) ? `${d.n} ${inSeason(d, season) ? "is a Warhammer Legends unit" : `isn't in the ${season.id} season`}` : `${d.n} can't be in ${army.n}`, u.key);
       if (u.x2 && d.one) error(`x2:${u.key}`, `${d.n} can't be reinforced`, u.key);
       if (d.with && !list.regiments.some((g) => g.units.slice(1).includes(u) && unitOf(g.units[0]).b === d.with)) error(`with:${u.key}`, `${d.n} can only be in ${d.with}'s regiment`, u.key);
     }
@@ -199,7 +220,7 @@
     }
     for (const f of new Set(defs.map(family))) {
       const versions = new Set(defs.filter((d) => family(d) === f).map((d) => d.n.replace(/ \(Hero\)$/, "")));
-      if (versions.size > 1) error(`version:${f}`, `Every ${f} must use the same warscroll, printed or Scourge of Aqshy`, null, versions.size);
+      if (versions.size > 1) error(`version:${f}`, `Every ${f} must use the same warscroll, printed or seasonal`, null, versions.size);
     }
     for (const d of new Set(defs.filter((d) => d.per))) {
       const n = count(defs, (x) => x === d), cap = count(defs, (x) => x.b === d.per);
@@ -265,7 +286,7 @@
 
     // Regiment of Renown (3.5), formation, terrain, lores and cards
     if (r) {
-      if (!c.renown.includes(r)) error("renown", `${r.n} can't join ${army.n}`);
+      if (!c.renown.includes(r)) error("renown", inSeason(r, season) ? `${r.n} can't join ${army.n}` : `${r.n} isn't in the ${season.id} season`);
       for (const x of r.u) {
         const n = count(list.renown.units, (u) => u.id === x.id);
         if (n < (x.min || 0) || n > (x.max ?? 1)) error(`renown:${x.id}`, `${r.n} has the wrong number of ${x.n}`, null, n);
@@ -277,7 +298,7 @@
     known(list.terrain, c.terrain, "terrain feature");
     for (const k of ["spell", "prayer", "manifestation"]) known(list.lores[k], c[k], `${k} lore`);
     for (const id of list.cards) known(id, c.cards, "battle tactics card");
-    if (list.cards.length > D.cardLimit) error("cards", `You can only take ${D.cardLimit} battle tactics cards`, null, list.cards.length);
+    if (list.cards.length > cardLimit) error("cards", `You can only take ${cardLimit} battle tactics cards`, null, list.cards.length);
     if (new Set(list.cards).size < list.cards.length) error("cards2", "Your battle tactics cards must be different");
     if (list.army === SERAPHON && count(list.stages || [], (s) => s.trim()) < 3) todo("stages", "Write down 3 stages of the Great Plan");
     return out;
@@ -302,9 +323,9 @@
 
   // Useful to know, but the list is legal without it.
   function hints(list) {
-    const c = choices(list), out = [], left = list.limit - points(list).total;
+    const cardLimit = seasonOf(list).cards || 0, c = choices(list), out = [], left = list.limit - points(list).total;
     if (c.formations.length && !list.formation) out.push("No battle formation picked");
-    if (list.cards.length < D.cardLimit) out.push(`${list.cards.length} of ${D.cardLimit} battle tactics cards picked`);
+    if (list.cards.length < cardLimit) out.push(`${list.cards.length} of ${cardLimit} battle tactics cards picked`);
     if (left >= 50 && list.regiments.length) out.push("50 or more points unspent gives you 1 extra command point in the first battle round");
     return out;
   }
@@ -330,10 +351,21 @@
     for (const g of gearFor(list, u)) if (g.must) u.g[g.id] = { [g.o[0].id]: gearMax(g, u) };
     return u;
   }
-  const newList = (army, limit = 2000, legends = !!armies.get(army).leg) => ({
-    army, limit, legends, name: "", formation: null, general: null, terrain: null,
+  const newList = (army, limit = 2000, legends = !!armies.get(army).leg, season = latest.id) => ({
+    army, season, limit, legends, name: "", formation: null, general: null, terrain: null,
     lores: { spell: null, prayer: null, manifestation: null }, regiments: [], aux: [], renown: null, cards: [], stages: ["", "", ""]
   });
+  // Drops the picks the new season doesn't have. Units stay, and check() points out
+  // any that aren't legal in it.
+  function setSeason(list, id) {
+    list.season = id;
+    const c = choices(list), keep = (l, x) => (l.some((r) => r.id === x) ? x : null);
+    list.formation = keep(c.formations, list.formation);
+    list.terrain = keep(c.terrain, list.terrain);
+    for (const k in list.lores) list.lores[k] = keep(c[k], list.lores[k]);
+    list.cards = list.cards.filter((x) => keep(c.cards, x));
+    for (const u of everyUnit(list)) u.e = u.e.filter((e) => tablesFor(list, u).some((t) => t.o.some((o) => o.id === e)));
+  }
   function addRegiment(list, id) {
     const lead = newUnit(list, id), d = units.get(id);
     const companions = compulsory(d).map((o) => newUnit(list, D.units.find((u) => u.b === o.w && inArmy(u, list)).id));
@@ -413,8 +445,8 @@
     const drops = list.regiments.length + list.aux.length + (r ? 1 : 0);
     return [
       `${list.name.trim()} ${points(list).total}/${list.limit} pts`.trim(),
-      [[from, army.n, formation && cost(formation)].filter(Boolean).join(" | "), army.of && "Army of Renown", D.season,
-        list.aux.length && `Auxiliaries: ${list.aux.length} (+${surcharge(list.aux.length)} Points)`, drops && `Drops: ${drops}`,
+      [[from, army.n, formation && cost(formation)].filter(Boolean).join(" | "), army.of && "Army of Renown", seasonOf(list).n,
+        list.aux.length && `Auxiliaries: ${list.aux.length} (+${surcharge(list)} Points)`, drops && `Drops: ${drops}`,
         lore("spell"), lore("prayer"), lore("manifestation"), cards.length && `Battle Tactics Cards: ${and(cards)}`].filter(Boolean).join("\n"),
       regiments,
       r && ["Regiments of Renown", `${r.n} (${points(list).renown})`, ...list.renown.units.map(unitText)].join("\n"),
@@ -461,6 +493,11 @@
     list.name = name.slice(0, 80);
     if (was && !named.length) notes.push(`Fyreslayers are now part of ${army.n}, so this is a ${army.n} list`);
 
+    const written = rest.map((l) => plain(l).match(/^general's handbook (\d{4}) (\d{2})/)).find(Boolean);
+    const season = written && D.seasons.find((s) => s.id === `${written[1]}-${written[2]}`);
+    if (season) list.season = season.id;
+    else if (written) notes.push(`General's Handbook ${written[1]}-${written[2]} isn't in this data, so this uses ${latest.id}`);
+
     list.legends = true; // so that Legends can be found; settled at the end
     const c = choices(list);
     const miss = (s) => notes.push(`Couldn't find "${bare(s)}"`);
@@ -485,7 +522,7 @@
         list.lores[k] = got[0]?.id || null;
         if (got.length > 1) notes.push(`Kept ${got[0].n} only, as you can take one ${k} lore`);
       } else if (/^general's handbook/i.test(l.replace(/’/g, "'"))) {
-        if (plain(l) !== plain(D.season)) notes.push(`Written for the ${l}, so points and rules may have changed`);
+        // Dealt with above.
       } else if (!/^(drops|auxiliaries|points)\b/i.test(l) && !/^(army of renown|\d+ points limit)$/i.test(l)) {
         for (const s of l.split("|")) {
           const p = plain(bare(s)), f = find(c.formations, s);
@@ -497,12 +534,12 @@
 
     // An army can have two versions of a unit, one only for leading a regiment.
     function findUnit(s, leads) {
-      const old = /^scourge of ghyran:?\s+/i, hero = (u) => plain(u.n.replace(/ \(Hero\)$/, ""));
+      const old = /^scourge of (ghyran|aqshy):?\s+/i, hero = (u) => plain(u.n.replace(/ \(Hero\)$/, ""));
       const among = (q) => c.units.filter((u) => plain(u.n) === q || hero(u) === q);
       let got = among(plain(bare(s)));
       if (!got.length && old.test(s)) {
         got = among(plain(bare(s.replace(old, ""))));
-        if (got.length) notes.push(`${bare(s)} is from an earlier season, so this uses ${got[0].n}`);
+        if (got.length) notes.push(`${bare(s)} isn't in the ${seasonOf(list).id} season, so this uses ${got[0].n}`);
       }
       const fits = (u) => (leads ? isHero(u) : !u.lead && !/ \(Hero\)$/.test(u.n));
       return got.find((u) => fits(u) && !u.leg) || got.find(fits) || got[0];
@@ -571,13 +608,13 @@
     const old = (l, id) => l.find((x) => x.id === id)?.leg;
     list.legends = !!army.leg || everyUnit(list).some((u) => unitOf(u).leg) || !!list.renown && !!renown.get(list.renown.id).leg || !!old(c.formations, list.formation) || !!old(c.terrain, list.terrain);
     const now = points(list).total;
-    if (sums && now !== +sums[2]) notes.push(`The text says ${sums[2]} points, but this comes to ${now}`);
+    if (sums && now !== +sums[2]) notes.push(`The text says ${sums[2]} points, but this comes to ${now}${season && season !== latest ? ", as only the latest points are kept" : ""}`);
     return { list, notes: [...new Set(notes)] };
   }
 
   globalThis.AOS = {
     armies, renown, unitOf, isHero, has, inArmy, isWarmaster, choices, tablesFor, gearFor, gearMax, unitPoints, enhancementPoints, surcharge, points, places, usesPlace,
-    check, hints, blocked, newList, newUnit, addRegiment, addMember, addAux, setRenown, setReinforced, remove, isCompanion, everyUnit, text, parse,
+    check, hints, blocked, newList, newUnit, addRegiment, addMember, addAux, setRenown, setReinforced, setSeason, seasonOf, remove, isCompanion, everyUnit, text, parse,
     SERAPHON, MAX_REGIMENTS
   };
 })();

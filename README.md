@@ -1,8 +1,14 @@
 # AoS list builder
 
-An army list builder for Warhammer Age of Sigmar, General's Handbook 2026-27. It blocks choices that break a rule and says why. Going over the points limit is allowed, with a warning.
+An army list builder for Warhammer Age of Sigmar. It blocks choices that break a rule and says why. Going over the points limit is allowed, with a warning.
 
 It's a plain web page with no build step or dependencies: open `index.html`, or host the folder anywhere, such as GitHub Pages. Lists are saved in the browser you make them in.
+
+## Seasons
+
+You can build for the 2024-25, 2025-26 or 2026-27 General's Handbook. Each has its own seasonal units, enhancements, formations, lores and battle tactics cards. In 2024-25, only units and Regiments of Renown cost points, and auxiliary units have no surcharge.
+
+**Older seasons aren't a full record of how the game was.** The app's data only keeps the latest points and the current battletomes, so those are used in every season.
 
 ## Import and export
 

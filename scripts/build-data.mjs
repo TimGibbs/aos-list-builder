@@ -10,7 +10,6 @@ import { randomInt } from "node:crypto";
 const [src = "../aos-rules-data/source/dump.json", idsFile = "../aos-rules-data/list-builder/ids.json", out = "data.js"] = process.argv.slice(2);
 const dump = JSON.parse(readFileSync(src, "utf8"));
 const db = dump.data;
-const SEASON = "General's Handbook 2026-27";
 
 const byId = (t) => new Map(db[t].map((r) => [r.id, r]));
 const group = (t, key) => {
@@ -26,15 +25,24 @@ const factions = byId("faction_keyword");
 const keywords = byId("keyword");
 const warscrolls = byId("warscroll");
 const publications = byId("publication");
-const season = db.battlepack.find((b) => b.name === SEASON);
-if (!season) throw new Error(`No battlepack called ${SEASON}`);
+// The seasons the dump has, oldest first. The surcharge on auxiliary units is only
+// in the written rules, which brought it in with the 2025-26 season.
+const seasons = db.battlepack.map((b) => {
+  const id = b.name.match(/\d{4}-\d{2}$/)[0];
+  return { pack: b.id, id, n: b.name, cards: b.battleTacticsCardLimit ?? 0, free: b.noEnhancementsCostInArmyBuilder, surcharge: id > "2024-25" ? 20 : 0 };
+}).sort((a, b) => a.id.localeCompare(b.id));
 
 // Seasonal rules (Scourge of Ghyran and so on) are only legal in their own season.
-const inSeason = (pubIds) => !pubIds.length || pubIds.some((id) => [null, undefined, season.id].includes(publications.get(id)?.requiresRosterBattlepackId));
+// Gives the seasons something is limited to, or undefined if it's legal in them all.
+const when = (pubIds) => {
+  const packs = pubIds.map((id) => publications.get(id)?.requiresRosterBattlepackId);
+  if (!packs.length || packs.some((p) => !p)) return undefined;
+  return seasons.filter((s) => packs.includes(s.pack)).map((s) => s.id);
+};
 const kw = (rows) => rows.map((r) => keywords.get(r.keywordId).name);
 // Rules that name a unit count its seasonal version too (Scourge of Aqshy Warscrolls).
 const base = (name) => name.replace(/^Scourge of (Aqshy|Ghyran):? /, "");
-const isOldSeason = (name) => /^Scourge of Ghyran/.test(name);
+const isOldSeason = (name) => /^Scourge of Ghyran/.test(name || "");
 
 const wsKeywords = group("warscroll_keyword", "warscrollId");
 const wsFactions = group("warscroll_faction_keyword", "warscrollId");
@@ -58,6 +66,7 @@ function regimentOption(o) {
     f: o.requiredFactionKeywordId,
     rf: o.requiredRosterFactionKeywordId,
     w: o.requiredWarscrollId && base(warscrolls.get(o.requiredWarscrollId).name),
+    s: isOldSeason(warscrolls.get(o.requiredWarscrollId)?.name) ? wsWhen({ id: o.requiredWarscrollId }) : undefined,
     k: kw(optRequired(o.id)),
     x: kw(optExcluded(o.id))
   };
@@ -67,6 +76,13 @@ function regimentOption(o) {
   if (broad && !r.x.includes("Hero") && factions.get(r.f)?.name !== MAGNATE) r.x.push("Hero");
   return tidy(r);
 }
+
+// An option naming a seasonal unit goes if there's one for the unit's printed version,
+// as that covers both. If not, it only counts in that season.
+const spare = (o, all) => {
+  const name = warscrolls.get(o.requiredWarscrollId)?.name || "";
+  return isOldSeason(name) && all.some((x) => x !== o && warscrolls.get(x.requiredWarscrollId)?.name === base(name));
+};
 
 const untitled = [];
 function gear(g, w) {
@@ -93,19 +109,21 @@ const toUnit = (w) => {
     k: k.sort(),
     f: wsFactions(w.id).map((x) => x.factionKeywordId).filter((id) => !/^Grand Alliance/.test(factions.get(id).name)),
     leg: w.isLegends,
+    s: wsWhen(w),
     going: /will move to Warhammer Legends on ([^.]*)/.exec(w.notes || "")?.[1],
     // Profiles that only exist so that a unit can lead a regiment.
     lead: w.hiddenFromReference && k.includes("Hero"),
     one: w.cannotBeReinforced || k.includes("Unique"),
     per: w.limitingWarscrollId && base(warscrolls.get(w.limitingWarscrollId).name),
     with: w.requiredPrimaryHeroWarscrollId && base(warscrolls.get(w.requiredPrimaryHeroWarscrollId).name),
-    o: wsOptions(w.id).filter((o) => !isOldSeason(warscrolls.get(o.requiredWarscrollId)?.name || "")).sort((a, b) => a.displayOrder - b.displayOrder).map(regimentOption),
+    o: wsOptions(w.id).filter((o, i, all) => !spare(o, all)).sort((a, b) => a.displayOrder - b.displayOrder).map(regimentOption),
     g: wsGear(w.id).map((g) => gear(g, w)).filter(Boolean),
     st: [w.move, w.health, w.save, w.control, w.wardSave].map((x) => x || "-")
   });
 };
 
-const legal = db.warscroll.filter((w) => !w.isSpearhead && inSeason(wsPublications(w.id).map((p) => p.publicationId)));
+const wsWhen = (w) => when(wsPublications(w.id).map((p) => p.publicationId));
+const legal = db.warscroll.filter((w) => !w.isSpearhead);
 const isTerrain = (w) => kw(wsKeywords(w.id)).includes("Faction Terrain");
 const fieldable = legal.filter((w) => w.points != null && !isTerrain(w));
 // Units that ride along with a non-hero unit and don't use up a place.
@@ -117,6 +135,7 @@ units.filter((u) => u.o && !u.k.includes("Hero")).forEach((u) => delete u.o);
 // ---------- Faction rules ----------
 
 const groupPubs = group("ability_group_publication", "abilityGroupId");
+const groupWhen = (g) => when(groupPubs(g.id).map((p) => p.publicationId));
 const abilitiesOf = group("ability", "abilityGroupId");
 const groupKeywords = group("ability_group_required_keyword", "abilityGroupId");
 const groupExcluded = group("ability_group_excluded_keyword", "abilityGroupId");
@@ -138,10 +157,11 @@ const table = (g) => {
     w: [...new Set(required)],
     max: g.abilityGroupType === "otherEnhancements" ? g.rosterLevelLimit ?? 99 : 1,
     leg: g.isLegends,
+    s: groupWhen(g),
     o: abilitiesOf(g.id).sort((a, b) => a.displayOrder - b.displayOrder).map(named)
   });
 };
-const enhancementGroups = db.ability_group.filter((g) => g.abilityGroupType in TYPES && inSeason(groupPubs(g.id).map((p) => p.publicationId)));
+const enhancementGroups = db.ability_group.filter((g) => g.abilityGroupType in TYPES);
 
 const spells = group("lore_ability", "loreId");
 const spellKeywords = group("lore_ability_keyword", "loreAbilityId");
@@ -149,8 +169,8 @@ const loreKind = (l) => {
   const k = spells(l.id).flatMap((s) => kw(spellKeywords(s.id)));
   return k.includes("Summon") ? "manifestation" : k.includes("Prayer") ? "prayer" : "spell";
 };
-const lore = (l) => ({ ...named(l), kind: loreKind(l) });
-const lores = db.lore.filter((l) => inSeason([l.publicationId]));
+const lore = (l) => tidy({ ...named(l), kind: loreKind(l), s: when([l.publicationId]) });
+const lores = db.lore;
 
 const restricted = group("faction_keyword_restriction_group_restricted_warscroll", "restrictionGroupId");
 const names = (t, id) => db[t].filter((r) => r.factionKeywordId === id).map((r) => warscrolls.get(r.warscrollId).name);
@@ -185,16 +205,16 @@ const armies = db.faction_keyword.filter((f) => !/^Grand Alliance/.test(f.name) 
     of,
     leg: f.isLegends,
     marks: (f.name === "Slaves to Darkness" || parent?.name === "Slaves to Darkness") && !f.hideMarksOfChaosSelector,
-    formations: db.battle_formation.filter((b) => b.factionId === f.id && inSeason([b.publicationId])).map((b) => tidy({ ...named(b), leg: b.isLegends })).sort(byName),
+    formations: db.battle_formation.filter((b) => b.factionId === f.id).map((b) => tidy({ ...named(b), leg: b.isLegends, s: when([b.publicationId]) })).sort(byName),
     tables: enhancementGroups.filter((g) => g.factionId === f.id).map(table),
     lores: lores.filter((l) => l.factionId === f.id).map(lore).sort(byName),
-    terrain: legal.filter((w) => isTerrain(w) && wsFactions(w.id).some((x) => x.factionKeywordId === f.id)).map((w) => tidy({ ...named(w), leg: w.isLegends })).sort(byName),
+    terrain: legal.filter((w) => isTerrain(w) && wsFactions(w.id).some((x) => x.factionKeywordId === f.id)).map((w) => tidy({ ...named(w), leg: w.isLegends, s: wsWhen(w) })).sort(byName),
     must: [...new Set(names("roster_faction_keyword_required_warscroll", f.id).map(base))],
     general: [...new Set(names("roster_faction_keyword_required_general_warscroll", f.id).map(base))],
     // A lone name can be taken once. In a longer list only one of the names can be used.
     solo: db.faction_keyword_restriction_group.filter((g) => g.factionKeywordId === f.id && restricted(g.id).length === 1).map((g) => warscrolls.get(restricted(g.id)[0].warscrollId).name),
     oneOf: db.faction_keyword_restriction_group.filter((g) => g.factionKeywordId === f.id && restricted(g.id).length > 1)
-      .map((g) => restricted(g.id).map((r) => warscrolls.get(r.warscrollId).name).filter((n) => !isOldSeason(n))).filter((l) => l.length > 1),
+      .map((g) => restricted(g.id).map((r) => warscrolls.get(r.warscrollId).name)).filter((l) => l.length > 1),
     ratios: db.faction_keyword_roster_option.filter((r) => r.factionKeywordId === f.id).map((r) => tidy({ n: r.limitedInstances, per: r.limitingInstances && unitRule("limiting", r.id), of: unitRule("limited", r.id) })),
     warmasters: db.warscroll_conditional_keyword.filter((c) => c.requiredRosterFactionKeywordId === f.id && keywords.get(c.keywordId).name === "Warmaster").map((c) => warscrolls.get(c.warscrollId).name)
   });
@@ -204,11 +224,12 @@ const armies = db.faction_keyword.filter((f) => !/^Grand Alliance/.test(f.name) 
 
 const renownUnits = group("ability_group_regiment_of_renown_linked_warscroll", "abilityGroupId");
 const renownFactions = group("ability_group_regiment_of_renown_permitted_faction_keyword", "abilityGroupId");
-const renown = db.ability_group.filter((g) => g.abilityGroupType === "regimentOfRenown" && inSeason(groupPubs(g.id).map((p) => p.publicationId))).map((g) => tidy({
+const renown = db.ability_group.filter((g) => g.abilityGroupType === "regimentOfRenown").map((g) => tidy({
   id: g.id,
   n: clean(g.name),
   p: g.regimentOfRenownPointsCost ?? 0,
   leg: g.isLegends,
+  s: groupWhen(g),
   f: renownFactions(g.id).map((r) => r.factionKeywordId),
   // Its units count as the army's own faction, so can take its enhancements.
   joins: g.gainsRosterFactionKeyword,
@@ -220,9 +241,8 @@ const renown = db.ability_group.filter((g) => g.abilityGroupType === "regimentOf
 
 const data = {
   version: dump.metadata.data_version,
-  season: SEASON,
-  cardLimit: season.battleTacticsCardLimit,
-  cards: db.battle_tactic_card.filter((c) => c.battlepackId === season.id).map(named).sort(byName),
+  seasons: seasons.map(({ pack, ...s }) => tidy(s)),
+  cards: db.battle_tactic_card.map((c) => ({ ...named(c), s: [seasons.find((s) => s.pack === c.battlepackId).id] })).sort(byName),
   lores: lores.filter((l) => !l.factionId).map(lore).sort(byName),
   tables: enhancementGroups.filter((g) => g.isUniversalEnhancement).map(table),
   armies,
