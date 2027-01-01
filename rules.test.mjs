@@ -445,3 +445,65 @@ test("index.html links the current version of every file", async () => {
   const { page, stamp } = await import("./scripts/stamp.mjs");
   assert.equal(page(), stamp(page()), "run node scripts/stamp.mjs");
 });
+
+// ---------- Public lists ----------
+
+await import("./config.js");
+await import("./cloud.js");
+const C = globalThis.AOS_CLOUD;
+const finishedList = () => {
+  const l = start("Stormcast Eternals");
+  const r = lead(l, "Lord-Imperatant");
+  A.setReinforced(l, join(l, r, "Liberators").key, true);
+  aux(l, "Liberators");
+  give(l, r.units[0], A.choices(l).tables.find((t) => A.tablesFor(l, r.units[0]).includes(t)).n);
+  l.name = "Thunder & Lightning"; l.tags = ["Friendly"];
+  return l;
+};
+const keyless = (l) => JSON.parse(JSON.stringify(A.text(l)));
+
+test("cleaning a public list keeps all of it", () => {
+  const l = finishedList(), c = A.clean(JSON.parse(JSON.stringify(l)));
+  assert.equal(keyless(c), keyless(l));
+  assert.deepEqual(c.tags, l.tags);
+  assert.equal(A.points(c).total, A.points(l).total);
+  assert.ok(A.finished(c));
+});
+
+test("cleaning a public list takes nothing it doesn't know", () => {
+  const bad = '"><img src=x onerror=alert(1)>', l = finishedList();
+  l.regiments[0].key = l.regiments[0].units[0].key = l.general = bad;
+  l.formation = l.terrain = l.lores.spell = bad; l.cards = [bad]; l.tags = [bad]; l.extra = bad; l.limit = bad;
+  l.regiments[0].units[0].g = { [bad]: { [bad]: 1 } }; l.regiments[0].units[0].e = [bad];
+  const c = A.clean(l);
+  assert.ok(c && !JSON.stringify(c).includes("onerror"));
+  assert.equal(c.general, c.regiments[0].units[0].key);
+  for (const x of [null, 1, {}, { ...l, army: bad }, { ...l, season: bad }, { ...l, regiments: 3 }, { ...l, aux: [{ id: bad }] }, { ...l, renown: { id: bad } }]) assert.equal(A.clean(x), null);
+});
+
+test("lists can be found by army, unit, tag and the start of a word in the name", () => {
+  const t = A.terms(finishedList());
+  for (const k of [`a:${army("Stormcast Eternals")}`, "s:2026-27", "p:2000", "t:Friendly", "u:liberators", "w:th", "w:thunder", "w:lightn"]) assert.ok(t.includes(k), k);
+  assert.ok(!t.includes("w:t") && t.length <= 250);
+  const renown = D.armies.find((a) => a.of);
+  for (const id of renown.of) assert.ok(A.terms(A.newList(renown.id)).includes(`a:${id}`));
+  assert.ok(A.searchable().every((n) => A.unitTerm(n).length > 2));
+});
+
+test("the newest version of a list wins, and making it private always sticks", () => {
+  const mine = { id: "x", t: 5, list: 1, pub: true, pubT: 1, sid: "s", live: true, dirty: true };
+  const theirs = { id: "x", t: 3, list: 2, pub: true, pubT: 1, sid: "s" };
+  assert.deepEqual([C.merge(mine, theirs).list, C.merge(mine, theirs).dirty], [1, true]);
+  assert.deepEqual([C.merge(mine, { ...theirs, t: 9 }).list, C.merge(mine, { ...theirs, t: 9 }).dirty], [2, false]);
+  const off = C.merge(mine, { ...theirs, pub: false, pubT: 4, sid: null });
+  assert.deepEqual([off.list, off.pub, off.sid, off.live], [1, false, null, false], "an edit here keeps, but doesn't republish");
+  const hid = C.merge({ ...mine, t: 2, pub: false, pubT: 8, sid: null, drop: "s" }, theirs);
+  assert.deepEqual([hid.list, hid.pub, hid.drop, hid.dirty], [2, false, "s", true], "hidden here, edited there");
+  const gone = C.merge({ id: "x", t: 9, gone: true, drop: "s", dirty: true }, theirs);
+  assert.deepEqual([gone.gone, gone.sid, gone.drop, gone.dirty], [true, null, "s", true]);
+  assert.deepEqual([C.merge(undefined, theirs).live, C.merge(undefined, theirs).dirty], [true, undefined]);
+});
+
+test("new ids put the newest list first", () => {
+  assert.match(C.newSid(), /^\d{13}-[0-9a-z]{8}$/);
+});

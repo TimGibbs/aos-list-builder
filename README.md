@@ -2,7 +2,7 @@
 
 An army list builder for Warhammer Age of Sigmar. It blocks choices that break a rule and says why. Going over the points limit is allowed, with a warning.
 
-It's a plain web page with no build step or dependencies: open `index.html`, or host the folder anywhere, such as GitHub Pages. Lists and pinned armies are saved in the browser you make them in.
+It's a plain web page with no build step or dependencies: open `index.html`, or host the folder anywhere, such as GitHub Pages. Lists and pinned armies are saved in the browser you make them in, and lists can also be saved to an account and shared (see below).
 
 ## Tags
 
@@ -13,6 +13,26 @@ You can tag a list as Tournament, Competitive, Friendly, Narrative or Doubles, a
 You can build for the 2024-25, 2025-26 or 2026-27 General's Handbook. Each has its own seasonal units, enhancements, formations, lores and battle tactics cards. In 2024-25, only units and Regiments of Renown cost points, and auxiliary units have no surcharge.
 
 **Older seasons aren't a full record of how the game was.** The app's data only keeps the latest points and the current battletomes, so those are used in every season.
+
+## Accounts and public lists
+
+These need a Firebase project, named in `config.js`. Without one, lists are only saved in the browser and none of this shows.
+
+- **Public by default:** a new list is published once it's finished and breaks no rules, with or without an account. Lists made before this existed stay private until you choose Make public.
+- **Accounts:** signing in with Google saves your lists to your account, lets you make a list private, and lets you search everyone's public lists by army, season, points, tag, unit or name. Anyone with a link to a public list can open it without an account.
+- **Deleting:** you can delete your account and every list in it from the start page.
+
+To set up Firebase:
+
+1. Create a project in the [Firebase console](https://console.firebase.google.com/) on the free Spark plan. Analytics isn't needed.
+2. In **Authentication > Sign-in method**, turn on **Google** and **Anonymous**. In **Authentication > Settings > Authorized domains**, add the site's domain.
+3. In **Firestore**, create a database in production mode, then paste `firestore.rules` into its **Rules** tab and publish.
+4. In **Project settings > Your apps**, add a web app and copy its `firebaseConfig` values into `config.js`. They aren't secret.
+5. Run `node scripts/stamp.mjs`.
+
+`firestore.rules` decides who can read and change what. Changing it here doesn't change the live rules, so paste it in again each time.
+
+To take down someone's public list, delete it from the `shared` collection in the console. Its id is the end of its link.
 
 ## Import and export
 
@@ -26,6 +46,8 @@ The app's export leaves out some things, such as the stages of a Seraphon Great 
 | --- | --- |
 | `data.js` | Names, points, stats, keywords and list-building limits, with our own ids. No rules text. |
 | `rules.js` | The list-building rules, and reading and writing lists as text. No page code. |
+| `cloud.js`, `config.js` | Accounts and public lists, and the Firebase project they use. No page code. |
+| `firestore.rules` | Who can read and change what in the database. |
 | `app.js`, `index.html`, `style.css` | The page. It has the same look as [aos-trackers](https://github.com/TimGibbs/aos-trackers). |
 | `themes.css` | Each faction's colours, made from aos-trackers by `scripts/build-themes.mjs`. |
 | `icons/` | The site icon. `icon.svg` is for browser tabs and `home-screen.svg` for phone home screens. If you change one, export its PNG again: `icon-32.png` or `home-screen-180.png`. |

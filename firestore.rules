@@ -1,0 +1,54 @@
+rules_version = '2';
+// Who can read and change what. Paste into Firestore Database > Rules in the Firebase
+// console after any change here: the site being live doesn't update them.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Signed in with Google. Anonymous ids can only publish.
+    function account() {
+      return request.auth != null && request.auth.token.firebase.sign_in_provider != 'anonymous';
+    }
+
+    // An account's own lists.
+    match /users/{uid}/lists/{id} {
+      function mine() {
+        return account() && request.auth.uid == uid;
+      }
+      allow read, delete: if mine();
+      allow create, update: if mine()
+        && id.size() <= 40
+        && request.resource.data.keys().hasOnly(['t', 'at', 'gone', 'pub', 'pubT', 'hold', 'sid', 'list'])
+        && request.resource.data.at == request.time
+        && request.resource.data.t is int
+        && request.resource.data.get('list', '').size() <= 8000;
+    }
+
+    // Public lists. Anyone with a link can open one, but searching them takes an account.
+    // Only whoever made one can change or remove it.
+    match /shared/{sid} {
+      function maker() {
+        return request.auth != null && resource.data.uid == request.auth.uid;
+      }
+      function valid() {
+        let d = request.resource.data;
+        return request.auth != null
+          && d.keys().hasOnly(['uid', 't', 'list', 'has']) && d.keys().hasAll(['uid', 't', 'list', 'has'])
+          && d.uid == request.auth.uid
+          && d.t == request.time
+          && d.list is string && d.list.size() <= 8000
+          && !d.list.matches('(?is).*(https?:|www[.]).*')
+          && d.has is map && d.has.size() <= 250;
+      }
+      allow get: if true;
+      allow list: if request.query.limit <= 50 && (account() || maker());
+      // The id says when it was made, and search shows the lowest first. A day's grace
+      // covers wrong clocks, and stops anyone keeping a list at the top for good.
+      allow create: if valid()
+        && sid.matches('[0-9]{13}-[0-9a-z]{8}')
+        && int(sid.split('-')[0]) >= 9999999999999 - request.time.toMillis() - 86400000;
+      allow update: if valid() && maker();
+      // Removing one that's already gone is fine.
+      allow delete: if request.auth != null && (resource == null || maker());
+    }
+  }
+}

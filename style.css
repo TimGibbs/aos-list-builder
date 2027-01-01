@@ -126,3 +126,19 @@ dialog textarea{width:100%;flex:1;min-height:200px;font:.92rem/1.5 ui-monospace,
 @media(max-width:860px){.cols{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:480px){h1,#name{font-size:1.6rem}dialog{border:0;border-radius:0}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+/* Accounts and public lists */
+.go{margin:14px 0 10px}
+.who{font-size:.92rem;margin-bottom:6px}
+.start .note,.note{color:var(--muted);font-size:.9rem;margin:0 0 10px}
+.card .seen{display:block;margin-top:4px;overflow-wrap:anywhere}
+.vis{font-size:.9rem;display:grid;gap:6px;margin-top:10px}
+.filters{display:grid;grid-template-columns:2fr 1fr 1fr;gap:8px;margin:14px 0 10px}
+.chosen{margin-top:8px}
+#idea-hints:not(:empty){margin-top:8px}
+.start dl{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:12px 0 0}.start dt{color:var(--muted)}.start dd{margin:0}
+.cols.one{grid-template-columns:minmax(0,1fr);max-width:760px}
+dialog .words{display:grid;gap:12px;align-content:start;padding-top:16px}
+dialog .words>p>button.main{min-height:46px}
+dialog .words a{color:var(--accent)}
+@media(max-width:480px){.filters{grid-template-columns:1fr 1fr}.filters>:first-child{grid-column:1/-1}}
