@@ -4,7 +4,7 @@
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   const num = (n) => n.toLocaleString("en-GB");
   const LORES = { spell: "Spell lore", prayer: "Prayer lore", manifestation: "Manifestation lore" };
-  const STORE = "aos-lists-v1", OPEN = "aos-open-v1";
+  const STORE = "aos-lists-v1", OPEN = "aos-open-v1", PINS = "aos-pins-v1", FOLDS = "aos-folds-v1";
 
   // ---------- Saved lists ----------
   // { id: { id, t: last change, gone, list } }, kept in this browser only.
@@ -57,11 +57,19 @@
   const seasonSelect = (id, value) => `<select id="${id}">${[...D.seasons].reverse().map((s) => `<option value="${s.id}"${s.id === value ? " selected" : ""}>${s.id}</option>`).join("")}</select>`;
   const oldSeason = (id) => (id === D.seasons.at(-1).id ? "" : "Older seasons use today's points and battletomes, as the app data doesn't keep the old ones.");
   const armyName = (list) => { const a = A.armies.get(list.army); return a.of ? `${a.n}, ${a.of.map((id) => A.armies.get(id).n).join(" or ")}` : a.n; };
+  const PIN = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M8 3h8M9 3v7l-3 4v1h12v-1l-3-4V3M12 15v6"/></svg>';
+  const pins = () => (local.get(PINS) || []).filter((id) => A.armies.has(id));
+  // The sections left open: a Grand Alliance's name, or "r-" and an army's id.
+  const folds = new Set(local.get(FOLDS) || []);
+  const fold = (id, title, body) => `<details data-fold="${id}"${folds.has(id) ? " open" : ""}><summary id="fold-${id}">${title}</summary>${body}</details>`;
+  // An army and its pin. `at` tells apart the places one army can show in.
+  const row = (a, at, pinned, sub) => `<div class="pick"><button class="army" id="army-${at}-${a.id}" data-do="start" data-id="${a.id}"><b>${esc(a.n)}</b>${sub ? esc(sub) : ""}</button><button class="pin" id="pin-${at}-${a.id}" data-do="pin" data-id="${a.id}" aria-pressed="${pinned.includes(a.id)}" aria-label="Pin ${esc(a.n)} to the top">${PIN}</button></div>`;
   function startPage() {
+    const pinned = pins();
+    const tops = pinned.map((id) => A.armies.get(id)).sort((a, b) => a.n.localeCompare(b.n));
     const mine = Object.values(saved).filter((r) => !r.gone && usable(r)).sort((a, b) => b.t - a.t);
     const stale = Object.values(saved).filter((r) => !r.gone && !usable(r)).length;
     const visible = D.armies.filter((a) => legends || !a.leg);
-    const button = (a, cls) => `<button id="army-${a.id}" class="${cls}" data-do="start" data-id="${a.id}">${cls ? `<b>${esc(a.n)}</b>` : esc(a.n)}</button>`;
     dress();
     $("app").innerHTML = `
       <section class="band start">
@@ -76,10 +84,11 @@
           <span class="mute">${esc([oldSeason(season), `App data version ${D.version}`].filter(Boolean).join(" "))}</span>
         </div>
       </section>
-      <main class="band">${["Chaos", "Death", "Destruction", "Order"].map((ga) => `<section class="alliance"><h2>${ga}</h2>${visible.filter((a) => a.ga === ga && !a.of).map((a) => {
+      <main class="band">${tops.length ? `<section class="alliance"><h2>Pinned</h2>${tops.map((a) => `<div class="card ${theme(a)}">${row(a, "top", pinned, a.of && `Army of Renown, ${a.of.map((id) => A.armies.get(id).n).join(" or ")}`)}</div>`).join("")}</section>` : ""}
+      ${["Chaos", "Death", "Destruction", "Order"].map((ga) => fold(ga, `<h2>${ga}</h2>`, `<div class="alliance">${visible.filter((a) => a.ga === ga && !a.of).map((a) => {
         const renown = visible.filter((r) => r.of?.includes(a.id));
-        return `<div class="card ${theme(a)}">${button(a, "army")}${renown.length ? `<details><summary>${renown.length} ${renown.length > 1 ? "Armies" : "Army"} of Renown</summary><div>${renown.map((r) => button(r, "")).join("")}</div></details>` : ""}</div>`;
-      }).join("")}</section>`).join("")}</main>${FOOTER}`;
+        return `<div class="card ${theme(a)}">${row(a, "home", pinned)}${renown.length ? fold(`r-${a.id}`, `${renown.length} ${renown.length > 1 ? "Armies" : "Army"} of Renown`, renown.map((r) => row(r, a.id, pinned)).join("")) : ""}</div>`;
+      }).join("")}</div>`)).join("")}</main>${FOOTER}`;
   }
 
   // ---------- The open list ----------
@@ -282,6 +291,14 @@
   const actions = {
     start: (b) => create(A.newList(b.id, size, legends || undefined, season)),
     open: (b) => show(b.id),
+    // Keeps the tapped row still while the pinned section above it changes.
+    pin: (b, { id }) => {
+      const was = $(id).getBoundingClientRect().top, now = pins();
+      local.set(PINS, now.includes(b.id) ? now.filter((x) => x !== b.id) : [...now, b.id]);
+      draw();
+      if ($(id)) scrollBy(0, $(id).getBoundingClientRect().top - was);
+      else ($(`pin-home-${b.id}`) || document.querySelector(`[data-do=pin][data-id="${b.id}"]`))?.focus({ preventScroll: true });
+    },
     rename: (b) => { show(b.id); $("name").focus(); $("name").select(); },
     home: () => show(null),
     duplicate: (b) => { const l = structuredClone(saved[b.id].list); l.name = `${l.name || A.armies.get(l.army).n} copy`; create(l); },
@@ -326,8 +343,14 @@
     if (e.target === $("picker")) return $("picker").close();
     const b = e.target.closest("[data-do]");
     if (!b || b.disabled) return;
-    if (b.getAttribute("aria-disabled")) toast(b.title); else actions[b.dataset.do](b.dataset);
+    if (b.getAttribute("aria-disabled")) toast(b.title); else actions[b.dataset.do](b.dataset, b);
   });
+  addEventListener("toggle", (e) => {
+    const id = e.target.dataset?.fold;
+    if (!id) return;
+    if (e.target.open) folds.add(id); else folds.delete(id);
+    local.set(FOLDS, [...folds]);
+  }, true);
   addEventListener("input", (e) => {
     const t = e.target;
     if (t.id === "find") { find = t.value; drawPicker(); }
