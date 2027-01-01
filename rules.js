@@ -612,9 +612,67 @@
     return { list, notes: [...new Set(notes)] };
   }
 
+  // ---------- Public lists ----------
+
+  const TAGS = ["Tournament", "Competitive", "Friendly", "Narrative", "Doubles"]; // only labels: they change no rules
+  const finished = (list) => !check(list).length;
+
+  // A list someone else made can hold anything, so this builds a new one from only
+  // what the data knows. Gives null for a list this version of the data can't show.
+  function clean(x) {
+    try {
+      const army = armies.get(x.army);
+      if (!army || !D.seasons.some((s) => s.id === x.season)) return null;
+      const list = newList(army.id, Math.min(20000, Math.max(100, Math.round(+x.limit) || 2000)), x.legends === true, x.season);
+      const words = (s, n) => (typeof s === "string" ? s.slice(0, n) : "");
+      const c = choices(list), known = (l, id) => (l.some((r) => r.id === id) ? id : null);
+      const extras = c.tables.flatMap((t) => t.o), general = { key: null };
+      const copy = (u, all) => {
+        if (!all.has(u.id)) throw new Error("unknown unit");
+        const mine = { key: key(), id: u.id, x2: u.x2 === true, e: [...new Set(u.e || [])].filter((e) => known(extras, e)), g: {} };
+        if (u.key === x.general) general.key = mine.key;
+        return mine;
+      };
+      const gear = (mine, u) => {
+        for (const g of gearFor(list, mine)) for (const o of g.o) {
+          const n = Math.floor(+u.g?.[g.id]?.[o.id]);
+          if (n > 0 && n <= 99) mine.g[g.id] = { ...mine.g[g.id], [o.id]: n };
+        }
+      };
+      const take = (us, most, all, into) => { for (const u of us.slice(0, most)) { const m = copy(u, all); into.push(m); gear(m, u); } };
+      list.name = words(x.name, 80);
+      list.tags = TAGS.filter((t) => has(x.tags, t));
+      list.formation = known(c.formations, x.formation);
+      list.terrain = known(c.terrain, x.terrain);
+      for (const k in list.lores) list.lores[k] = known(c[k], x.lores?.[k]);
+      list.cards = (x.cards || []).slice(0, 5).filter((id) => known(c.cards, id));
+      list.stages = [0, 1, 2].map((i) => words(x.stages?.[i], 80));
+      for (const r of x.regiments.slice(0, MAX_REGIMENTS)) {
+        const g = { key: key(), units: [] };
+        take(r.units, 10, units, g.units);
+        if (g.units.length) list.regiments.push(g);
+      }
+      take(x.aux || [], 40, units, list.aux);
+      if (x.renown) {
+        const r = renown.get(x.renown.id);
+        if (!r) return null;
+        list.renown = { id: r.id, units: [] };
+        take(x.renown.units, 20, index(r.u), list.renown.units);
+      }
+      list.general = general.key;
+      return list;
+    } catch { return null; }
+  }
+
+  // Words to compare, with case, accents and punctuation out of the way.
+  const slug = (s) => s.normalize("NFKD").replace(/[\u0300-\u036f'’]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const unitName = (d) => (d.b ? family(d) : d.n);
+  // Every name a list can be searched for by, once each.
+  const searchable = () => [...new Set([...D.units.map(unitName), ...D.renown.flatMap((r) => [r.n, ...r.u.map((u) => unitName(unitOf(u)))])])].sort((a, b) => a.localeCompare(b, "en"));
+
   globalThis.AOS = {
     armies, renown, unitOf, isHero, has, inArmy, isWarmaster, choices, tablesFor, gearFor, gearMax, unitPoints, enhancementPoints, surcharge, points, places, usesPlace,
     check, hints, blocked, newList, newUnit, addRegiment, addMember, addAux, setRenown, setReinforced, setSeason, seasonOf, remove, isCompanion, everyUnit, text, parse,
-    SERAPHON, MAX_REGIMENTS
+    TAGS, finished, clean, unitName, searchable, slug, SERAPHON, MAX_REGIMENTS
   };
 })();

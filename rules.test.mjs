@@ -445,3 +445,69 @@ test("index.html links the current version of every file", async () => {
   const { page, stamp } = await import("./scripts/stamp.mjs");
   assert.equal(page(), stamp(page()), "run node scripts/stamp.mjs");
 });
+
+// ---------- Public lists ----------
+
+await import("./config.js");
+await import("./cloud.js");
+const C = globalThis.AOS_CLOUD;
+const finishedList = () => {
+  const l = start("Stormcast Eternals");
+  const r = lead(l, "Lord-Imperatant");
+  A.setReinforced(l, join(l, r, "Liberators").key, true);
+  aux(l, "Liberators");
+  give(l, r.units[0], A.choices(l).tables.find((t) => A.tablesFor(l, r.units[0]).includes(t)).n);
+  l.name = "Thunder & Lightning"; l.tags = ["Friendly"];
+  return l;
+};
+const keyless = (l) => JSON.parse(JSON.stringify(A.text(l)));
+
+test("cleaning a public list keeps all of it", () => {
+  const l = finishedList(), c = A.clean(JSON.parse(JSON.stringify(l)));
+  assert.equal(keyless(c), keyless(l));
+  assert.deepEqual(c.tags, l.tags);
+  assert.equal(A.points(c).total, A.points(l).total);
+  assert.ok(A.finished(c));
+});
+
+test("cleaning a public list takes nothing it doesn't know", () => {
+  const bad = '"><img src=x onerror=alert(1)>', l = finishedList();
+  l.regiments[0].key = l.regiments[0].units[0].key = l.general = bad;
+  l.formation = l.terrain = l.lores.spell = bad; l.cards = [bad]; l.tags = [bad]; l.extra = bad; l.limit = bad;
+  l.regiments[0].units[0].g = { [bad]: { [bad]: 1 } }; l.regiments[0].units[0].e = [bad];
+  const c = A.clean(l);
+  assert.ok(c && !JSON.stringify(c).includes("onerror"));
+  assert.equal(c.general, c.regiments[0].units[0].key);
+  for (const x of [null, 1, {}, { ...l, army: bad }, { ...l, season: bad }, { ...l, regiments: 3 }, { ...l, aux: [{ id: bad }] }, { ...l, renown: { id: bad } }]) assert.equal(A.clean(x), null);
+});
+
+test("every unit can be searched for by a name people would type", () => {
+  const names = A.searchable();
+  for (const n of ["Liberators", "Big Drogg Fort-Kicka", "Gatebreaker Mega-Gargant"]) assert.ok(names.includes(n), n);
+  assert.ok(!names.some((n) => /^Scourge of|\(Hero\)/.test(n)), "one name for every version of a unit");
+  assert.equal(A.slug("Dúrthu’s Wrath-Blade"), "durthus wrath blade");
+});
+
+test("the newest version of a list wins, and making it private always sticks", () => {
+  const mine = { id: "x", t: 5, list: 1, pub: true, pubT: 1, live: true, dirty: true };
+  const theirs = { id: "x", t: 3, list: 2, pub: true, pubT: 1, live: true };
+  const draft = C.merge(mine, theirs), old = C.merge(mine, { ...theirs, t: 9 });
+  assert.deepEqual([draft.list, draft.base, draft.dirty], [1, 2, true]);
+  assert.deepEqual([old.list, old.dirty, old.send], [2, false, false]);
+  const off = C.merge(mine, { ...theirs, pub: false, pubT: 4, live: false });
+  assert.deepEqual([off.list, off.dirty, off.pub, off.live], [1, true, false, false], "a draft here keeps, but doesn't republish");
+  const hid = C.merge({ ...mine, t: 2, dirty: false, send: true, pub: false, pubT: 8 }, theirs);
+  assert.deepEqual([hid.list, hid.pub, hid.live, hid.send], [2, false, false, true], "hidden here, edited there");
+  const gone = C.merge({ id: "x", t: 9, gone: true, pub: true, pubT: 1, send: true }, theirs);
+  assert.deepEqual([gone.gone, gone.send], [true, true]);
+  assert.equal(C.merge(undefined, theirs), theirs);
+});
+
+test("the database files match the page", async () => {
+  const { readFileSync, existsSync } = await import("node:fs");
+  const file = (f) => readFileSync(new URL(f, import.meta.url), "utf8");
+  const { sql } = await import("./scripts/build-names.mjs");
+  assert.equal(file("database/names.sql"), sql, "run node scripts/build-names.mjs");
+  assert.match(file("database/001-setup.sql"), new RegExp(`daily_limit constant int := ${C.DAILY};`));
+  assert.ok(existsSync(new URL(file("cloud.js").match(/LIBRARY = "(.+?)"/)[1], import.meta.url)));
+});

@@ -1,14 +1,20 @@
 // The page: draws the open list and turns clicks into changes. The rules are in rules.js.
 {
-  const A = AOS, D = AOS_DATA, $ = (id) => document.getElementById(id);
+  const A = AOS, D = AOS_DATA, C = AOS_CLOUD, $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   const num = (n) => n.toLocaleString("en-GB");
   const LORES = { spell: "Spell lore", prayer: "Prayer lore", manifestation: "Manifestation lore" };
-  const STORE = "aos-lists-v1", OPEN = "aos-open-v1", PINS = "aos-pins-v1", FOLDS = "aos-folds-v1";
-  const TAGS = ["Tournament", "Competitive", "Friendly", "Narrative", "Doubles"]; // only labels: they change no rules
+  const STORE = "aos-lists-v1", OPEN = "aos-open-v1", PINS = "aos-pins-v1", FOLDS = "aos-folds-v1", ACCOUNT = "aos-account-v1";
+  const { TAGS } = A;
 
   // ---------- Saved lists ----------
-  // { id: { id, t: last change, gone, list } }, kept in this browser only.
+  // { id: { id, t: last change, gone, list } }, kept in this browser. With accounts on, also:
+  //   pub: it's public, and pubT: when that was last changed. Lists from before have neither.
+  //   hold: a copy, which isn't published until it's changed
+  //   live: the saved version is among the public lists
+  //   fresh: has never been saved
+  //   dirty: a draft, with changes that haven't been saved, and base: the list before them
+  //   send: saved or deleted here, but the server doesn't have that yet
 
   const local = {
     get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
@@ -25,9 +31,10 @@
   const undo = [];
   const expanded = new Set();
   function commit(list, quiet) {
-    saved[openId] = { ...saved[openId], id: openId, t: Date.now(), list };
+    const r = saved[openId];
+    saved[openId] = { ...r, id: openId, t: Date.now(), list, ...(C.on ? { hold: false, dirty: true, base: r.dirty ? r.base : r.list } : {}) };
     keep();
-    if (!quiet) draw();
+    if (!quiet) draw(); else if ($("save-slot")) $("save-slot").innerHTML = saveButton();
   }
   function change(f) {
     const list = structuredClone(current());
@@ -37,8 +44,13 @@
     commit(list);
   }
   const typed = (f) => { const l = structuredClone(current()); f(l); commit(l, true); };
-  const show = (id) => { openId = id; local.set(OPEN, id); undo.length = 0; expanded.clear(); draw(); scrollTo(0, 0); };
-  const create = (list) => { const id = `l${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`; saved[id] = { id, t: Date.now(), list }; keep(); show(id); };
+  const show = (id) => { leaveIdeas(); openId = id; local.set(OPEN, id); undo.length = 0; expanded.clear(); draw(); scrollTo(0, 0); };
+  // New lists are public, unless they're a copy of one that isn't.
+  const create = (list, { pub = true, hold = false, dirty = true } = {}) => {
+    const id = C.newId(), t = Date.now();
+    saved[id] = { id, t, list, ...(C.on ? { pub, pubT: t, hold, dirty, fresh: true } : {}) };
+    keep(); show(id);
+  };
   const unitIn = (list, key) => A.everyUnit(list).find((u) => u.key === key);
 
   let toastTimer;
@@ -81,7 +93,9 @@
     $("app").innerHTML = `
       <section class="band start">
         <h1>List Builder</h1><p>Age of Sigmar 4th edition</p>
-        ${mine.length ? `<h2>Your lists</h2>${used.length ? tagRow(used, [only], "only", "Show lists tagged") : ""}<ul class="saved">${mine.filter((r) => !only || tagsOf(r.list).includes(only)).map(({ id, list }) => `<li class="card ${theme(A.armies.get(list.army))}"><button class="open" id="open-${id}" data-do="open" data-id="${id}"><b>${esc(list.name || A.armies.get(list.army).n)}</b>${esc(armyName(list))}, ${num(A.points(list).total)}/${num(list.limit)}${A.seasonOf(list).id === D.seasons.at(-1).id ? "" : `, ${A.seasonOf(list).id}`}${tagsOf(list).length ? `<span class="tags">${tagsOf(list).map((t) => `<i>${t}</i>`).join(" ")}</span>` : ""}</button><div class="acts"><button class="text" id="ren-${id}" data-do="rename" data-id="${id}">Rename</button><button class="text" id="copy-${id}" data-do="duplicate" data-id="${id}">Copy</button><button class="text" id="del-${id}" data-do="delete" data-id="${id}">Delete</button></div></li>`).join("")}</ul><h2>Start another</h2>` : "<h2>Start a list</h2>"}
+        ${C.on ? `<div class="acts go"><button class="main" id="ideas" data-do="ideas">Search public lists</button>${account ? "" : `<button id="sign-in" data-do="sign-in">Sign in</button>`}</div>${accountLine()}` : ""}
+        ${mine.length ? `<h2>Your lists</h2>${used.length ? tagRow(used, [only], "only", "Show lists tagged") : ""}<ul class="saved">${mine.filter((r) => !only || tagsOf(r.list).includes(only)).map(({ id, list }) => `<li class="card ${theme(A.armies.get(list.army))}"><button class="open" id="open-${id}" data-do="open" data-id="${id}"><b>${esc(list.name || A.armies.get(list.army).n)}</b>${esc(armyName(list))}, ${num(A.points(list).total)}/${num(list.limit)}${A.seasonOf(list).id === D.seasons.at(-1).id ? "" : `, ${A.seasonOf(list).id}`}${tagsOf(list).length ? `<span class="tags">${tagsOf(list).map((t) => `<i>${t}</i>`).join(" ")}</span>` : ""}${C.on ? `<small class="seen">${seenBy(saved[id])}</small>` : ""}</button><div class="acts"><button class="text" id="ren-${id}" data-do="rename" data-id="${id}">Rename</button><button class="text" id="copy-${id}" data-do="duplicate" data-id="${id}">Copy</button><button class="text" id="del-${id}" data-do="delete" data-id="${id}">Delete</button></div></li>`).join("")}</ul><h2>Start another</h2>` : "<h2>Start a list</h2>"}
+        ${publicNote()}
         <button id="import" data-do="import">Import a list</button>
         ${stale ? `<p class="bad">${stale} saved ${stale > 1 ? "lists use" : "list uses"} units that aren't in this version of the data, so can't be opened.</p>` : ""}
         <div class="setup">
@@ -204,11 +218,11 @@
     $("app").innerHTML = `
       <header>
         <nav><button id="home" data-do="home">All lists</button><button id="undo" data-do="undo"${undo.length ? "" : " disabled"}>Undo</button><button id="text" data-do="text">Copy as text</button></nav>
-        <div class="top"><div class="title"><label for="name">List name</label><input id="name" placeholder="Name this list" autocomplete="off" enterkeyhint="done" maxlength="80" value="${esc(list.name)}"><p>${esc(armyName(list))}</p>${tagRow(TAGS, tagsOf(list), "tag", "Tags")}</div>
+        <div class="top"><div class="title"><label for="name">List name</label><input id="name" placeholder="Name this list" autocomplete="off" enterkeyhint="done" maxlength="80" value="${esc(list.name)}"><p>${esc(armyName(list))}</p>${tagRow(TAGS, tagsOf(list), "tag", "Tags")}${visibility(saved[openId])}</div>
         <div class="sum"><strong>${num(total)}</strong> of ${num(list.limit)} points</div></div>
         <div class="meter"><i style="width:${Math.min(100, (total / list.limit) * 100)}%"></i></div>
       </header>
-      <div id="status" class="band${over > 0 ? " over" : ""}" role="status"><span>${status}</span><span>${over > 0 ? `${num(over)} over` : `${num(list.limit - total)} left`}</span></div>
+      <div id="status" class="band${over > 0 ? " over" : ""}" role="status"><span>${status}</span><span class="left">${over > 0 ? `${num(over)} over` : `${num(list.limit - total)} left`}<span id="save-slot">${saveButton()}</span></span></div>
       <main class="band cols"><div>
         ${issues.length || hints.length ? `<ul class="issues">${issues.map((i) => `<li class="${i.level === "todo" ? "" : "bad"}"><b>${esc(i.msg)}</b></li>`).join("")}${hints.map((h) => `<li class="mute">${esc(h)}</li>`).join("")}</ul>` : ""}
         ${list.regiments.map((g) => regiment(list, g)).join("")}
@@ -227,7 +241,7 @@
   function draw() {
     const focus = document.activeElement?.id;
     const list = current();
-    if (list) listPage(list); else startPage();
+    if (route() !== null) ideasPage(); else if (list) listPage(list); else startPage();
     if (focus && !$("picker").open) $(focus)?.focus({ preventScroll: true });
     if ($("picker").open && picking) drawPicker();
   }
@@ -270,16 +284,16 @@
       (no.length ? `<details${wasOpen || (words.length && !yes.length) ? " open" : ""}><summary>${no.length} not allowed here</summary>${html(no)}</details>` : "");
   }
 
-  function showText() {
+  function showText(list = current()) {
     picking = null;
     $("picker").innerHTML = `<div class="bar"><div><h2 id="picker-title">List as text</h2><button id="copy-text" data-do="copy">Copy</button><button id="picker-close" data-do="close">Done</button></div></div><textarea id="as-text" readonly aria-label="List as text"></textarea>`;
-    $("as-text").value = A.text(current());
+    $("as-text").value = A.text(list);
     $("picker").showModal();
   }
 
   function showImport() {
     picking = null;
-    $("picker").innerHTML = `<div class="bar"><div><h2 id="picker-title">Import a list</h2><button class="main" id="import-go" data-do="read">Import</button><button id="picker-close" data-do="close">Cancel</button></div><p id="import-help">Paste a list exported from the Age of Sigmar app, or copied from here.</p></div><textarea id="as-text" aria-label="The list" aria-describedby="import-help" spellcheck="false"></textarea>`;
+    $("picker").innerHTML = `<div class="bar"><div><h2 id="picker-title">Import a list</h2><button class="main" id="import-go" data-do="read">Import</button><button id="picker-close" data-do="close">Cancel</button></div><p id="import-help">Paste a list exported from the Age of Sigmar app, or copied from here.</p>${publicNote()}</div><textarea id="as-text" aria-label="The list" aria-describedby="import-help" spellcheck="false"></textarea>`;
     $("picker").showModal();
     $("as-text").focus();
   }
@@ -293,10 +307,299 @@
     $("picker").showModal();
   }
 
+  // ---------- Accounts and syncing ----------
+
+  let account = (C.on && local.get(ACCOUNT)) || null; // { uid, name }
+  let trouble = "", limited = false, syncing = null, again = false;
+  const live = (r) => usable(r) && !r.gone;
+  // Nothing goes to the server until it's saved, deleted, or made public or private.
+  const needsSend = (r) => !!r.send && !!(account || r.pub);
+  // A list that's only kept in this browser has nothing to save.
+  const unsaved = (r) => C.on && !!r && live(r) && !!r.dirty && !r.send && !!(account || r.pub);
+  const settled = { send: false, dirty: false, base: undefined, fresh: false };
+
+  function sync() {
+    if (!C.on) return Promise.resolve();
+    for (const r of Object.values(saved)) if (r.send && live(r) && !needsSend(r)) saved[r.id] = { ...r, ...settled };
+    keep();
+    if (!account && !Object.values(saved).some(needsSend)) return Promise.resolve();
+    if (syncing) { again = true; return syncing; }
+    return (syncing = (async () => { do { again = false; await syncOnce(); } while (again); })().finally(() => { syncing = null; }));
+  }
+  async function syncOnce() {
+    const before = trouble, seen = () => Object.values(saved).map((r) => `${r.id} ${r.live} ${!r.gone}`).join(), was = seen();
+    let changed = false;
+    trouble = ""; limited = false;
+    try {
+      await C.load();
+      // Signed out elsewhere, or Google ended it: keep the lists here until they sign in again.
+      if (account && C.account()?.uid !== account.uid) trouble = "sign-in";
+      else {
+        const { lists, all } = account ? await C.pull() : { lists: [] };
+        // Anything the account doesn't have has to be saved to it as new.
+        if (all) { const has = new Set(lists.map((r) => r.id)); for (const r of Object.values(saved)) if (live(r) && !r.fresh && !has.has(r.id)) saved[r.id] = { ...r, fresh: true, dirty: true, live: false }; }
+        for (const r of lists) {
+          const mine = saved[r.id], now = C.merge(mine, r);
+          // A draft that's older than what another device saved is kept as a list of its own.
+          if (mine && live(mine) && (mine.dirty || mine.send) && now.list !== mine.list && A.text(mine.list) !== (r.list && usable(r) ? A.text(r.list) : "")) {
+            const id = `${r.id}-${Date.now().toString(36)}`.slice(-40);
+            saved[id] = { id, t: mine.t, list: { ...mine.list, name: `${mine.list.name || "List"} (draft)`.slice(0, 80) }, pub: false, pubT: mine.t, dirty: true, fresh: true };
+          }
+          if (!mine || now.t !== mine.t || now.pub !== mine.pub) { changed = true; if (r.id === openId) undo.length = 0; }
+          saved[r.id] = now;
+        }
+        for (const id of Object.keys(saved)) {
+          const r = saved[id];
+          if (!needsSend(r) || !(r.gone || usable(r))) continue;
+          try {
+            await C.push(r);
+            const now = saved[id], live = !r.gone && !!r.pub && !r.hold && A.finished(r.list);
+            // It may have been changed again while this was on its way.
+            saved[id] = now === r ? { ...now, live, ...settled } : { ...now, live, fresh: false, base: now.dirty ? r.list : undefined, send: !!now.gone !== !!r.gone || now.pubT !== r.pubT };
+            if (saved[id].send) again = true;
+          } catch (e) {
+            console.warn("Couldn't send a list", e);
+            // Over the day's limit, so it goes back to being a draft.
+            if (e.code === "limit") { saved[id] = { ...saved[id], send: false, dirty: true, fresh: true }; limited = true; }
+            // Somebody else's list has this id, so give this one another.
+            else if (e.code === "taken") { const to = C.newId(); saved[to] = { ...saved[id], id: to }; delete saved[id]; if (openId === id) local.set(OPEN, openId = to); again = true; }
+            else trouble ||= e.code || "offline";
+          }
+        }
+      }
+    } catch (e) { console.warn("Couldn't sync", e); trouble = e.code || "offline"; }
+    keep();
+    const typing = document.activeElement?.matches("input:not([type=checkbox]),textarea");
+    if ((changed || was !== seen() || before !== trouble || $("sync-state")) && !typing && (route() === null || trouble === "sign-in")) draw();
+  }
+
+  const TROUBLE = { "sign-in": "You've been signed out. Sign in again to save these to your account.", refused: "The server couldn't save a list. Your changes are safe in this browser." };
+  function accountLine() {
+    const unsent = Object.values(saved).some(needsSend);
+    const drafts = Object.values(saved).filter(unsaved).length, state = trouble && unsent || trouble === "sign-in" ? TROUBLE[trouble] || "Couldn't reach the server. Your changes are safe in this browser, and will be sent later." : account ? (unsent ? "Saving to your account…" : drafts ? `${drafts} ${drafts > 1 ? "lists have" : "list has"} changes you haven't saved.` : "Your lists are saved to your account.") : "";
+    return `<p class="who">${account ? `Signed in as ${esc(account.name)}. ` : ""}<span id="sync-state"${trouble && state ? ' class="bad"' : ""}>${state}</span></p>
+      <div class="acts">${trouble === "sign-in" ? `<button class="text" id="sign-in" data-do="sign-in">Sign in again</button>` : ""}${account ? `<button class="text" id="sign-out" data-do="sign-out">Sign out</button><button class="text" id="delete-account" data-do="delete-account">Delete account</button>` : ""}<button class="text" id="about" data-do="about">Privacy</button></div>`;
+  }
+  const publicNote = () => (C.on ? `<p class="note">New lists are public. Once you save one that's finished and breaks no rules, anyone with an account can find it. You can save ${C.DAILY} new lists a day. ${account ? "You can make any list private." : "To make one private, sign in."}</p>` : "");
+
+  const seenBy = (r) => (needsSend(r) ? "Waiting to be saved" : unsaved(r) || (r.fresh && (account || r.pub)) ? (r.fresh ? "Draft, not saved yet" : `${r.pub ? "Public" : "Private"}, with changes you haven't saved`) : r.pub ? (r.live ? "Public" : r.hold ? "Copy, not public until you change it" : "Not public yet") : account ? "Private" : "Only in this browser");
+  function visibility(r) {
+    if (!C.on) return "";
+    const ok = A.finished(r.list), draft = unsaved(r) || r.fresh;
+    const notYet = "finished, breaks no rules and is saved";
+    const say = !r.pub ? (account ? "Private. Only you can see this list." : "Only in this browser. Nobody else can see this list.")
+      : r.live ? `Public. Anyone with an account can find this list, and anyone with its link can open it.${draft ? " They see it as you last saved it." : ""}`
+      : r.hold ? "This is a copy. It will be public once you change it and save it."
+      : !ok ? `This will be public once it's ${notYet}.` : draft ? "This will be public once you save it." : trouble ? "Waiting to be made public." : "Making this public…";
+    return `<div class="vis"><span>${say}</span><div class="acts">${r.pub && r.live ? `<button class="text" id="link" data-do="link" data-id="${esc(r.id)}">Copy link</button>` : ""}${r.pub ? `<button class="text" id="private" data-do="private">Make private</button>` : `<button class="text" id="public" data-do="public">Make public</button>`}</div></div>`;
+  }
+  function setPublic(pub) {
+    const r = saved[openId], t = Date.now();
+    // On a list that's been saved this happens straight away, along with any other changes.
+    saved[openId] = { ...r, t, pub, pubT: t, hold: false, send: !r.fresh, ...(pub ? {} : { live: false }) };
+    keep(); draw();
+    if (!r.fresh) sync().then(() => { if (limited) toast(LIMIT); });
+  }
+
+  const LIMIT = `You've saved ${C.DAILY} new lists today, the most allowed. This one is a draft in this browser, so save it tomorrow.`;
+  function saveButton() {
+    const r = saved[openId];
+    if (!C.on || !r || !(account || r.pub)) return "";
+    const can = (r.dirty || r.fresh) && !r.send;
+    return `<button class="main" id="save" data-do="save"${can ? "" : " disabled"}>${can ? "Save" : r.send ? (trouble ? "Waiting" : "Saving…") : "Saved"}</button>`;
+  }
+  async function save(id) {
+    if (trouble === "sign-in") return showSignIn("You've been signed out. Sign in again to save this list.");
+    saved[id] = { ...saved[id], t: Date.now(), send: true };
+    keep(); draw();
+    await sync();
+    const r = saved[id];
+    if (!r || r.gone) return;
+    draw();
+    toast(limited && r.dirty ? LIMIT : r.send ? "Couldn't reach the server. It will be saved when you're back online." : r.live && A.finished(r.list) ? "Saved, and public" : "Saved");
+  }
+  function askToSave() {
+    const r = saved[openId];
+    dialog("Save your changes?", `<p>${esc(r.list.name || "This list")} has changes you haven't saved.</p><p class="acts"><button class="main" id="leave-save" data-do="leave-save">Save</button><button id="leave-draft" data-do="leave-draft">Keep as a draft in this browser</button><button id="leave-discard" data-do="leave-discard">${r.fresh ? "Delete this list" : "Discard the changes"}</button></p>`, "Keep editing");
+  }
+  function discard() {
+    const r = saved[openId], id = openId;
+    $("picker").close();
+    show(null);
+    if (r.fresh) return actions.delete({ id });
+    saved[id] = { ...r, list: r.base, dirty: false, base: undefined };
+    keep(); draw(); toast("Changes discarded");
+  }
+  // Closing the tab. Phones often don't ask, but the draft is there next time.
+  addEventListener("beforeunload", (e) => { const r = saved[openId]; if (!leaving && route() === null && (unsaved(r) || r?.send)) e.preventDefault(); });
+
+  function dialog(title, body, close = "Done") {
+    picking = null;
+    $("picker").innerHTML = `<div class="bar"><div><h2 id="picker-title">${title}</h2><button id="picker-close" data-do="close">${close}</button></div></div><div class="body words">${body}<p class="bad" id="dialog-error" role="alert"></p></div>`;
+    if (!$("picker").open) $("picker").showModal();
+  }
+  const failed = (e) => {
+    console.warn(e);
+    if ($("dialog-error")) $("dialog-error").textContent = "That didn't work. Check your connection and try again.";
+  };
+  function showSignIn(why = "Sign in to save your lists to an account, so they're on all your devices, and to search public lists.") {
+    const n = Object.values(saved).filter(live).length;
+    dialog("Sign in", `<p>${why}</p>${n ? `<p>The ${n > 1 ? `${n} lists` : "list"} in this browser will be added to your account. Lists that aren't public now will stay private.</p>` : ""}<p><button class="main" id="google" data-do="google" disabled>Sign in with Google</button></p><p class="mute">Google shares your name, email address and profile picture. None of them are shown to anyone else. <button class="text" data-do="about">Privacy</button></p>`, "Cancel");
+    C.load().then(() => { if ($("google")) $("google").disabled = false; }, failed);
+  }
+  async function signIn(button) {
+    button.disabled = true;
+    $("dialog-error").textContent = "";
+    try { if (syncing) await syncing; leaving = true; await C.signIn(); } catch (e) { leaving = false; button.disabled = false; failed(e); }
+  }
+  let leaving = false; // on the way to Google, which isn't walking away from a draft
+  // Back from Google.
+  async function signedIn() {
+    const had = account;
+    try { if (!(await C.finishSignIn())) { draw(); toast("You weren't signed in"); return sync(); } } catch (e) { console.warn(e); draw(); return toast("Signing in didn't work. Check your connection and try again."); }
+    account = C.account();
+    local.set(ACCOUNT, account);
+    // Everything here is new to the account, unless it's the one they were signed in to.
+    if (had?.uid !== account.uid) for (const [id, r] of Object.entries(saved)) {
+      // Another account's lists are already saved there, apart from any unsent changes.
+      if (had ? r.gone || (!r.dirty && !r.send && usable(r)) : r.gone && !r.send) delete saved[id];
+      else if (usable(r)) saved[id] = { ...r, pub: !!r.pub, pubT: r.pubT || 0, send: true };
+    }
+    keep();
+    trouble = "";
+    Object.assign(ideas, { found: null, next: null, error: "" });
+    draw();
+    toast(`Signed in as ${account.name}`);
+    await sync();
+    if (limited) toast(`Only ${C.DAILY} new lists can be saved a day. The rest are drafts, so save them tomorrow.`);
+  }
+  const forget = () => {
+    for (const [id, r] of Object.entries(saved)) if (r.gone || usable(r)) delete saved[id];
+    account = null; trouble = "";
+    local.set(ACCOUNT, null); keep(); show(null);
+  };
+  async function signOut(b, el, lose) {
+    const drafts = Object.values(saved).filter(unsaved);
+    if (drafts.length && !lose) return dialog("Sign out and lose your changes?", `<p>These have changes you haven't saved: ${drafts.map((r) => esc(r.list.name || armyName(r.list))).join(", ")}.</p><p>Signing out takes your lists off this browser. To keep the changes, go back and save them first.</p><p><button class="main" id="sign-out-lose" data-do="sign-out-lose">Sign out without saving</button></p>`, "Cancel");
+    if ($("picker").open) $("picker").close();
+    await sync();
+    if (trouble || Object.values(saved).some((r) => needsSend(r) && (r.gone || usable(r)))) {
+      if (trouble === "sign-in") return showSignIn("Sign in again first, so that your latest changes are saved to your account.");
+      return toast("Some changes aren't saved to your account yet, so you're still signed in");
+    }
+    try { await C.signOut(); forget(); toast("Signed out. Your lists are in your account."); } catch { toast("That didn't work. Try again."); }
+  }
+  function showDeleteAccount() {
+    dialog("Delete your account?", `<p>This deletes your account and every list in it, public and private, on all your devices. It can't be undone.</p><p>To keep a list, open it and use Copy as text first.</p><p><button class="main" id="delete-yes" data-do="delete-account-yes" disabled>Delete my account and lists</button></p>`, "Cancel");
+    C.load().then(() => { if ($("delete-yes")) $("delete-yes").disabled = false; }, failed);
+  }
+  async function deleteAccount(button) {
+    button.disabled = true;
+    try { if (syncing) await syncing; await C.deleteAccount(); forget(); $("picker").close(); toast("Your account and lists are deleted"); } catch (e) { button.disabled = false; failed(e); }
+  }
+  function showAbout() {
+    dialog("Privacy", `
+      <h3>Without an account</h3><p>Your lists are saved in this browser. Finished lists are also public once you save them, unless this page says a list is only in this browser. To change or remove a public list, use the browser you made it in. If you clear this site's data, you lose that, so sign in if you want to keep control of your lists.</p>
+      <h3>With an account</h3><p>Google gives this site your name, email address and profile picture. They're used only to sign you in. Lists you save go to your account, and private ones can only be opened by you and whoever runs this site.</p>
+      <h3>Public lists</h3><p>Anyone with an account can find a public list, and anyone with its link can open it. They can see its name and tags, and copy it. It doesn't show who made it, so leave out anything personal. Making a list private or deleting it takes it out of the search, but not out of copies people have made.</p>
+      <h3>Where it's kept</h3><p>In a database hosted by Supabase, which also receives your IP address when you search, save, sign in or open a public list. There are no adverts or tracking.</p>
+      <h3>Statistics</h3><p>Whoever runs this site can use saved lists, public and private, to see things like which armies and units are popular.</p>
+      <h3>Deleting it</h3><p>Delete account, on the start page, removes your account and every list in it. For anything else, <a href="https://github.com/TimGibbs/aos-list-builder/issues">ask on GitHub</a>.</p>`);
+  }
+
+  // ---------- Searching public lists ----------
+
+  // "#ideas" is the search, and "#ideas/" and an id is one list. Null: neither.
+  const route = () => { const m = C.on && location.hash.match(/^#ideas(?:\/([\w-]+))?$/); return m ? m[1] || "" : null; };
+  function leaveIdeas() { if (route() !== null) history.pushState(null, "", location.pathname + location.search); }
+  const ideas = { army: "", season: "", points: "", tag: "", units: [], name: "", typed: "", found: null, next: null, busy: false, error: "", one: null };
+  let names;
+  const pickable = () => (names ||= A.searchable().map((n) => ({ n, plain: ` ${A.slug(n)}` })));
+  function ideaHints() {
+    const q = A.slug(ideas.typed);
+    if (q.length < 2) return "";
+    const hit = pickable().filter((x) => q.split(" ").every((w) => x.plain.includes(` ${w}`))).slice(0, 6);
+    return `${hit.map(({ n }) => `<button class="text" data-do="idea-unit" data-unit="${esc(n)}">With ${esc(n)}</button>`).join("")}<button class="text" data-do="idea-name">“${esc(ideas.typed.trim())}” in the list's name</button>`;
+  }
+  let asked = 0;
+  async function searchIdeas(more) {
+    const mine = ++asked;
+    Object.assign(ideas, { busy: true, error: "" }, more ? {} : { found: null, next: null });
+    draw();
+    try {
+      const { lists, next } = await C.search(ideas, more ? ideas.next : null);
+      if (mine !== asked) return;
+      ideas.found = [...(more ? ideas.found : []), ...lists]; ideas.next = next;
+    } catch (e) { console.warn(e); if (mine !== asked) return; ideas.error = ideaError(e); }
+    ideas.busy = false;
+    if (route() === "") draw();
+  }
+  const ideaError = (e) => (e.code === "sign-in" ? "You've been signed out. Sign in again from Your lists." : "Couldn't reach the public lists. Check your connection and try again.");
+  async function openIdea(sid) {
+    ideas.one = { id: sid, busy: true };
+    let got;
+    try { got = (await C.one(sid)) || { id: sid, error: "This list isn't public at the moment, or uses units this version doesn't have." }; } catch (e) { console.warn(e); got = { id: sid, error: ideaError(e), retry: true }; }
+    if (route() === sid) { ideas.one = got; draw(); }
+  }
+
+  const summary = (list) => `${esc(armyName(list))}, ${num(A.points(list).total)}/${num(list.limit)}, ${A.seasonOf(list).id}`;
+  const short = (u) => A.unitOf(u).n.replace(/ \(Hero\)$/, "");
+  const counted = (us) => { const n = new Map(); for (const u of us) n.set(short(u), (n.get(short(u)) || 0) + 1); return [...n].map(([s, c]) => (c > 1 ? `${c} x ${s}` : s)).join(", "); };
+  const tagList = (list) => (tagsOf(list).length ? `<span class="tags">${tagsOf(list).map((t) => `<i>${t}</i>`).join(" ")}</span>` : "");
+  function ideasPage() {
+    const sid = route();
+    if (sid) {
+      if (ideas.one?.id !== sid) openIdea(sid);
+      return ideaPage(ideas.one);
+    }
+    if (!account || trouble === "sign-in") {
+      dress();
+      $("app").innerHTML = `<section class="band start"><nav><button id="home" data-do="ideas-home">Your lists</button></nav><h1>Public lists</h1><p>Sign in to search everyone's public lists by army, season, points, tag, unit or name.</p><div class="acts go"><button class="main" id="sign-in" data-do="sign-in">Sign in</button></div></section>${FOOTER}`;
+      return;
+    }
+    if (!ideas.found && !ideas.busy && !ideas.error) { searchIdeas(); return; }
+    const pick = (k, title, any, rows) => `<label class="field" for="idea-${k}"><span>${title}</span><select id="idea-${k}" data-idea="${k}"><option value="">${any}</option>${rows}</select></label>`;
+    const option = (k, v, n) => `<option value="${v}"${ideas[k] === String(v) ? " selected" : ""}>${esc(n)}</option>`;
+    dress();
+    $("app").innerHTML = `
+      <section class="band start">
+        <nav><button id="home" data-do="ideas-home">Your lists</button></nav>
+        <h1>Public lists</h1><p>Newest first. Open one to see it in full or copy it.</p>
+        <div class="filters">
+          ${pick("army", "Army", "Any army", ["Chaos", "Death", "Destruction", "Order"].map((ga) => `<optgroup label="${ga}">${D.armies.filter((a) => a.ga === ga).sort((a, b) => a.n.localeCompare(b.n)).map((a) => option("army", a.id, a.n)).join("")}</optgroup>`).join(""))}
+          ${pick("season", "Season", "Any season", [...D.seasons].reverse().map((s) => option("season", s.id, s.id)).join(""))}
+          ${pick("points", "Points", "Any size", [1000, 1500, 2000, 2500, 3000].map((n) => option("points", n, n)).join(""))}
+        </div>
+        <label class="field" for="idea-find"><span>Unit or list name</span><input id="idea-find" type="search" autocomplete="off" enterkeyhint="search" value="${esc(ideas.typed)}" placeholder="Such as Liberators"></label>
+        <div id="idea-hints" class="acts">${ideaHints()}</div>
+        ${ideas.units.length || ideas.name ? `<div class="acts chosen">${ideas.units.map((n) => `<button class="text" aria-pressed="true" data-do="idea-drop" data-unit="${esc(n)}" aria-label="Remove ${esc(n)}">${esc(n)} ✕</button>`).join("")}${ideas.name ? `<button class="text" aria-pressed="true" data-do="idea-drop" aria-label="Remove the name">“${esc(ideas.name)}” in its name ✕</button>` : ""}</div>` : ""}
+        ${tagRow(TAGS, [ideas.tag], "idea-tag", "Show lists tagged")}
+      </section>
+      <main class="band" aria-live="polite"><ul class="saved">${(ideas.found || []).map(({ id, list }) => `<li class="card ${theme(A.armies.get(list.army))}"><button class="open" id="idea-${esc(id)}" data-do="idea" data-id="${esc(id)}"><b>${esc(list.name || A.armies.get(list.army).n)}</b>${summary(list)}<small class="seen">${esc(counted(A.everyUnit(list)))}</small>${tagList(list)}</button></li>`).join("")}</ul>
+      ${ideas.busy ? `<p class="wait">Searching…</p>` : ideas.error ? `<p class="wait bad">${ideas.error} <button class="text" data-do="idea-again">Try again</button></p>` : ideas.next ? `<div class="new"><button id="idea-more" data-do="idea-more">Show more</button></div>` : ideas.found?.length ? "" : `<p class="wait">No public lists match. Try taking something out of the search.</p>`}</main>${FOOTER}`;
+  }
+  function ideaPage(x) {
+    const list = x?.list, nav = `<nav><button id="ideas-back" data-do="ideas-back">Search</button><button id="home" data-do="ideas-home">Your lists</button></nav>`;
+    dress(list && A.armies.get(list.army));
+    if (!list) { $("app").innerHTML = `<section class="band start">${nav}<p class="wait">${x?.error ? esc(x.error) : "Opening the list…"}${x?.retry ? ` <button class="text" data-do="idea-again">Try again</button>` : ""}</p></section>${FOOTER}`; return; }
+    const c = A.choices(list), name = (l, id) => l.find((r) => r.id === id)?.n, extras = c.tables.flatMap((t) => t.o), issues = A.check(list), r = list.renown && A.renown.get(list.renown.id);
+    const unit = (u, i, ally) => `<div class="unit${i === 0 ? " led" : ""}"><div class="line"><b>${(A.unitOf(u).m || 1) * (u.x2 ? 2 : 1) > 1 ? `${(A.unitOf(u).m || 1) * (u.x2 ? 2 : 1)} ` : ""}${esc(short(u))}</b><span class="pts">${ally ? "" : num(A.unitPoints(u))}</span></div>${[...(u.key === list.general ? ["General"] : []), ...(u.x2 ? ["Reinforced"] : []), ...gearLines(list, u), ...u.e.map((id) => name(extras, id))].length ? `<p class="picked">${esc([...(u.key === list.general ? ["General"] : []), ...(u.x2 ? ["Reinforced"] : []), ...gearLines(list, u), ...u.e.map((id) => name(extras, id))].join(", "))}</p>` : ""}</div>`;
+    const group = (title, units, leads, ally) => `<section class="reg"><div class="head"><h3>${title}</h3></div>${units.map((u, i) => unit(u, leads ? i : 1, ally)).join("")}</section>`;
+    const facts = [["Battle formation", name(c.formations, list.formation)], ...Object.keys(LORES).map((k) => [LORES[k], name(c[k], list.lores[k])]), ["Faction terrain", name(c.terrain, list.terrain)], ["Battle tactics cards", list.cards.map((id) => name(c.cards, id)).join(", ")], ["Great Plan", list.army === A.SERAPHON && list.stages.filter(Boolean).join(", ")]].filter(([, v]) => v);
+    $("app").innerHTML = `
+      <section class="band start">${nav}
+        <h1>${esc(list.name || A.armies.get(list.army).n)}</h1><p>${summary(list)}</p>${tagList(list)}
+        <div class="acts go"><button class="main" id="idea-take" data-do="idea-take">Copy to your lists</button><button id="idea-text" data-do="idea-text">Copy as text</button><button id="idea-link" data-do="link" data-id="${esc(x.id)}">Copy link</button></div>
+        ${issues.length ? `<p class="bad">This was finished when it was made, but the points or rules have changed since: ${esc(issues[0].msg)}.</p>` : ""}
+        ${facts.length ? `<dl>${facts.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>` : ""}
+      </section>
+      <main class="band cols one"><div>${list.regiments.map((g) => group(g.units[0].key === list.general ? "General's regiment" : `${esc(short(g.units[0]))}'s regiment`, g.units, true)).join("")}${r ? group(`${esc(r.n)}, ${num(A.points(list).renown)} points`, list.renown.units, false, true) : ""}${list.aux.length ? group("Auxiliary units", list.aux) : ""}</div></main>${FOOTER}`;
+  }
+
   // ---------- Events ----------
 
   const actions = {
-    start: (b) => create(A.newList(b.id, size, legends || undefined, season)),
+    start: (b) => create(A.newList(b.id, size, legends || undefined, season), { dirty: false }),
     open: (b) => show(b.id),
     // Keeps the tapped row still while the pinned section above it changes.
     pin: (b, { id }) => {
@@ -309,12 +612,17 @@
     tag: (b) => change((l) => { l.tags = TAGS.filter((t) => tagsOf(l).includes(t) !== (t === b.tag)); }),
     only: (b) => { only = only === b.tag ? "" : b.tag; draw(); },
     rename: (b) => { show(b.id); $("name").focus(); $("name").select(); },
-    home: () => show(null),
-    duplicate: (b) => { const l = structuredClone(saved[b.id].list); l.name = `${l.name || A.armies.get(l.army).n} copy`; create(l); },
-    delete: (b) => { const r = saved[b.id]; saved[b.id] = { id: b.id, t: Date.now(), gone: true }; undoDelete = r; keep(); draw(); $("toast").innerHTML = `List deleted. <button class="text" data-do="restore" style="pointer-events:auto">Undo</button>`; $("toast").className = "on"; clearTimeout(toastTimer); toastTimer = setTimeout(() => ($("toast").className = ""), 7000); },
-    restore: () => { if (undoDelete) { saved[undoDelete.id] = { ...undoDelete, t: Date.now() }; keep(); undoDelete = null; $("toast").className = ""; draw(); } },
+    home: () => { if (unsaved(saved[openId])) askToSave(); else show(null); },
+    save: () => save(openId),
+    "leave-save": () => { const id = openId; $("picker").close(); show(null); save(id); },
+    "leave-draft": () => { $("picker").close(); show(null); toast("Kept as a draft in this browser"); },
+    "leave-discard": discard,
+    "sign-out-lose": () => signOut(null, null, true),
+    duplicate: (b) => { const l = structuredClone(saved[b.id].list); l.name = `${l.name || A.armies.get(l.army).n} copy`; create(l, { pub: !!saved[b.id].pub, hold: true }); },
+    delete: (b) => { const r = saved[b.id]; saved[b.id] = { id: b.id, t: Date.now(), gone: true, pub: r.pub, pubT: r.pubT, send: C.on && !r.fresh }; undoDelete = r; keep(); sync(); draw(); $("toast").innerHTML = `List deleted. <button class="text" data-do="restore" style="pointer-events:auto">Undo</button>`; $("toast").className = "on"; clearTimeout(toastTimer); toastTimer = setTimeout(() => ($("toast").className = ""), 7000); },
+    restore: () => { if (undoDelete) { const r = undoDelete; saved[r.id] = r.fresh || !C.on ? r : { ...r, t: Date.now(), live: false, send: true }; keep(); sync(); undoDelete = null; $("toast").className = ""; draw(); } },
     undo: () => { const u = undo.pop(); if (u) commit(u.list); },
-    text: showText,
+    text: () => showText(),
     import: showImport,
     read: readImport,
     copy: () => navigator.clipboard.writeText($("as-text").value).then(() => toast("Copied"), () => { $("as-text").select(); toast("Select the text and copy it"); }),
@@ -344,7 +652,28 @@
         const was = u.g[b.g][o.id] || 0, now = over > 0 ? Math.max(0, was - over) : was - over;
         u.g[b.g][o.id] = now; over -= was - now;
       }
-    })
+    }),
+    ideas: () => { location.hash = "ideas"; },
+    "ideas-home": () => show(null),
+    "ideas-back": () => { location.hash = "ideas"; },
+    idea: (b) => { location.hash = `ideas/${b.id}`; },
+    "idea-tag": (b) => { ideas.tag = ideas.tag === b.tag ? "" : b.tag; searchIdeas(); },
+    "idea-unit": (b) => { if (!ideas.units.includes(b.unit)) ideas.units.push(b.unit); ideas.typed = ""; searchIdeas(); },
+    "idea-name": () => { ideas.name = ideas.typed.trim(); ideas.typed = ""; searchIdeas(); },
+    "idea-drop": (b) => { if (b.unit) ideas.units = ideas.units.filter((n) => n !== b.unit); else ideas.name = ""; searchIdeas(); },
+    "idea-more": () => searchIdeas(true),
+    "idea-again": () => { ideas.one = null; if (route()) draw(); else searchIdeas(); },
+    "idea-take": () => { const l = structuredClone(ideas.one.list); create(l, { hold: true }); toast("Copied to your lists"); },
+    "idea-text": () => showText(ideas.one.list),
+    link: (b) => navigator.clipboard.writeText(`${location.href.split("#")[0]}#ideas/${b.id}`).then(() => toast("Link copied"), () => toast("This browser won't let the page copy")),
+    public: () => setPublic(true),
+    private: () => (account ? setPublic(false) : showSignIn("To make a list private, sign in. It's then saved to your account, where only you can see it.")),
+    "sign-in": () => showSignIn(),
+    google: (b, el) => signIn(el),
+    "sign-out": signOut,
+    about: showAbout,
+    "delete-account": showDeleteAccount,
+    "delete-account-yes": (b, el) => deleteAccount(el)
   };
   let undoDelete = null;
 
@@ -362,13 +691,15 @@
   }, true);
   addEventListener("input", (e) => {
     const t = e.target;
+    if (t.id === "idea-find") { ideas.typed = t.value; $("idea-hints").innerHTML = ideaHints(); }
     if (t.id === "find") { find = t.value; drawPicker(); }
     if (t.id === "name") typed((l) => { l.name = t.value; });
     if (t.dataset.stage) typed((l) => { l.stages[+t.dataset.stage] = t.value; });
   });
   addEventListener("change", (e) => {
     const t = e.target, v = t.value || null;
-    if (t.id === "size") size = +t.value;
+    if (t.dataset.idea) { ideas[t.dataset.idea] = t.value; searchIdeas(); }
+    else if (t.id === "size") size = +t.value;
     else if (t.id === "season") { season = t.value; draw(); }
     else if (t.id === "list-season") change((l) => A.setSeason(l, t.value));
     else if (t.id === "legends") { legends = t.checked; draw(); }
@@ -382,14 +713,21 @@
     else if (t.id.startsWith("enh-")) { const [, key] = t.id.split("-"); change((l) => { const u = unitIn(l, key), tables = A.tablesFor(l, u); setEnhancement(u, tables.find((x) => t.id === `enh-${key}-${x.type.replace(/\W/g, "_")}`).type, v, tables); }); }
     else if (t.id.startsWith("gear-")) { const [, key, ...g] = t.id.split("-"); change((l) => { unitIn(l, key).g[g.join("-")] = v ? { [v]: 1 } : {}; }); }
   });
-  addEventListener("keydown", (e) => { if (e.target.id === "name" && e.key === "Enter") e.target.blur(); });
+  addEventListener("keydown", (e) => { if (e.target.id === "name" && e.key === "Enter") e.target.blur(); if (e.target.id === "idea-find" && e.key === "Enter") $("idea-hints").querySelector("button")?.click(); });
   $("picker").addEventListener("close", () => { picking = null; });
 
+  addEventListener("hashchange", () => { $("picker").close(); draw(); scrollTo(0, 0); });
+  addEventListener("popstate", () => draw());
+  addEventListener("online", () => sync());
+  // Coming back fetches changes from other devices.
+  addEventListener("visibilitychange", () => { if (!document.hidden) sync(); });
+
   draw();
+  if (C.returning()) signedIn(); else sync();
 
   // Browsers hold on to the page for a while, so look for a newer one on
   // opening it or coming back to it. index.html names each file's version.
-  const versions = (doc) => [...doc.querySelectorAll("script[src],link[href]")].map((e) => e.getAttribute("src") || e.getAttribute("href")).join();
+  const versions = (doc) => [...doc.querySelectorAll("script[src],link[href]")].map((e) => e.getAttribute("src") || e.getAttribute("href")).filter((f) => f.includes("?v=")).join();
   const mine = versions(document);
   async function update() {
     if (!location.protocol.startsWith("http") || document.hidden) return;
@@ -398,7 +736,7 @@
       if (!res.ok) return;
       const live = versions(new DOMParser().parseFromString(await res.text(), "text/html"));
       // Once for each version, and never under an open dialog, which may hold typing.
-      if (live === mine || sessionStorage.getItem("aos-update") === live || document.querySelector("dialog[open]")) return;
+      if (live === mine || sessionStorage.getItem("aos-update") === live || document.querySelector("dialog[open]") || unsaved(saved[openId]) || syncing) return;
       sessionStorage.setItem("aos-update", live);
       location.reload();
     } catch { /* offline, or storage blocked: carry on with this version */ }
