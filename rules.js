@@ -452,7 +452,7 @@
       r && ["Regiments of Renown", `${r.n} (${points(list).renown})`, ...list.renown.units.map(unitText)].join("\n"),
       list.aux.length && ["Auxiliary Units", ...sorted(list.aux).map(unitText)].join("\n"),
       terrain && `Faction Terrain\n${terrain.n}${terrain.p ? ` (${terrain.p})` : ""}`,
-      `Created with AoS List Builder\nData: ${D.version}`
+      "Created with AoS List Builder"
     ].filter(Boolean).join("\n-----\n");
   }
 

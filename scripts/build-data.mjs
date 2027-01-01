@@ -240,7 +240,6 @@ const renown = db.ability_group.filter((g) => g.abilityGroupType === "regimentOf
 })).sort(byName);
 
 const data = {
-  version: dump.metadata.data_version,
   seasons: seasons.map(({ pack, ...s }) => tidy(s)),
   cards: db.battle_tactic_card.map((c) => ({ ...named(c), s: [seasons.find((s) => s.pack === c.battlepackId).id] })).sort(byName),
   lores: lores.filter((l) => !l.factionId).map(lore).sort(byName),
@@ -267,5 +266,5 @@ const text = lines.join(",\n").replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12
 writeFileSync(idsFile, `${JSON.stringify(ids, Object.keys(ids).sort(), 1)}\n`);
 writeFileSync(out, `globalThis.AOS_DATA = {\n${text}\n};\n`);
 console.log(`${used.size - known} new ids, ${used.size} in all`);
-console.log(`Data version ${data.version}: ${armies.length} armies, ${data.units.length} units, ${renown.length} Regiments of Renown`);
+console.log(`${armies.length} armies, ${data.units.length} units, ${renown.length} Regiments of Renown`);
 console.log(`Weapon options the dump doesn't name: ${[...new Set(untitled)].join(", ") || "none"}`);

@@ -81,7 +81,7 @@
           <label for="size">Points <select id="size">${[1000, 1500, 2000, 2500, 3000].map((n) => `<option${n === size ? " selected" : ""}>${n}</option>`).join("")}</select></label>
           <label for="season">Season ${seasonSelect("season", season)}</label>
           <label for="legends"><input type="checkbox" id="legends"${legends ? " checked" : ""}> Allow Warhammer Legends</label>
-          <span class="mute">${esc([oldSeason(season), `App data version ${D.version}`].filter(Boolean).join(" "))}</span>
+          ${oldSeason(season) ? `<span class="mute">${esc(oldSeason(season))}</span>` : ""}
         </div>
       </section>
       <main class="band">${tops.length ? `<section class="alliance"><h2>Pinned</h2>${tops.map((a) => `<div class="card ${theme(a)}">${row(a, "top", pinned, a.of && `Army of Renown, ${a.of.map((id) => A.armies.get(id).n).join(" or ")}`)}</div>`).join("")}</section>` : ""}

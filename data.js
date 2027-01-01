@@ -1,5 +1,4 @@
 globalThis.AOS_DATA = {
-"version":514,
 "seasons":[
 {"id":"2024-25","n":"General's Handbook 2024-25","cards":0,"free":true,"surcharge":0},
 {"id":"2025-26","n":"General's Handbook 2025-26","cards":2,"surcharge":20},
