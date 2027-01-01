@@ -5,6 +5,7 @@
   const num = (n) => n.toLocaleString("en-GB");
   const LORES = { spell: "Spell lore", prayer: "Prayer lore", manifestation: "Manifestation lore" };
   const STORE = "aos-lists-v1", OPEN = "aos-open-v1", PINS = "aos-pins-v1", FOLDS = "aos-folds-v1";
+  const TAGS = ["Tournament", "Competitive", "Friendly", "Narrative", "Doubles"]; // only labels: they change no rules
 
   // ---------- Saved lists ----------
   // { id: { id, t: last change, gone, list } }, kept in this browser only.
@@ -53,6 +54,10 @@
 
   // ---------- Start page ----------
 
+  const tagsOf = (list) => TAGS.filter((t) => list.tags?.includes(t));
+  // A row of tags to switch on and off.
+  const tagRow = (tags, on, act, title) => `<div class="tags" role="group" aria-label="${title}">${act === "only" ? `<span class="mute">Show</span>` : ""}${tags.map((t) => `<button class="text" id="${act}-${t}" data-do="${act}" data-tag="${t}" aria-pressed="${on.includes(t)}">${t}</button>`).join("")}</div>`;
+  let only = ""; // the tag to show lists for
   let size = 2000, legends = false, season = D.seasons.at(-1).id;
   const seasonSelect = (id, value) => `<select id="${id}">${[...D.seasons].reverse().map((s) => `<option value="${s.id}"${s.id === value ? " selected" : ""}>${s.id}</option>`).join("")}</select>`;
   const oldSeason = (id) => (id === D.seasons.at(-1).id ? "" : "Older seasons use today's points and battletomes, as the app data doesn't keep the old ones.");
@@ -68,13 +73,15 @@
     const pinned = pins();
     const tops = pinned.map((id) => A.armies.get(id)).sort((a, b) => a.n.localeCompare(b.n));
     const mine = Object.values(saved).filter((r) => !r.gone && usable(r)).sort((a, b) => b.t - a.t);
+    const used = TAGS.filter((t) => mine.some((r) => tagsOf(r.list).includes(t)));
+    if (!used.includes(only)) only = "";
     const stale = Object.values(saved).filter((r) => !r.gone && !usable(r)).length;
     const visible = D.armies.filter((a) => legends || !a.leg);
     dress();
     $("app").innerHTML = `
       <section class="band start">
         <h1>List Builder</h1><p>Age of Sigmar 4th edition</p>
-        ${mine.length ? `<h2>Your lists</h2><ul class="saved">${mine.map(({ id, list }) => `<li class="card ${theme(A.armies.get(list.army))}"><button class="open" id="open-${id}" data-do="open" data-id="${id}"><b>${esc(list.name || A.armies.get(list.army).n)}</b>${esc(armyName(list))}, ${num(A.points(list).total)}/${num(list.limit)}${A.seasonOf(list).id === D.seasons.at(-1).id ? "" : `, ${A.seasonOf(list).id}`}</button><div class="acts"><button class="text" id="ren-${id}" data-do="rename" data-id="${id}">Rename</button><button class="text" id="copy-${id}" data-do="duplicate" data-id="${id}">Copy</button><button class="text" id="del-${id}" data-do="delete" data-id="${id}">Delete</button></div></li>`).join("")}</ul><h2>Start another</h2>` : "<h2>Start a list</h2>"}
+        ${mine.length ? `<h2>Your lists</h2>${used.length ? tagRow(used, [only], "only", "Show lists tagged") : ""}<ul class="saved">${mine.filter((r) => !only || tagsOf(r.list).includes(only)).map(({ id, list }) => `<li class="card ${theme(A.armies.get(list.army))}"><button class="open" id="open-${id}" data-do="open" data-id="${id}"><b>${esc(list.name || A.armies.get(list.army).n)}</b>${esc(armyName(list))}, ${num(A.points(list).total)}/${num(list.limit)}${A.seasonOf(list).id === D.seasons.at(-1).id ? "" : `, ${A.seasonOf(list).id}`}${tagsOf(list).length ? `<span class="tags">${tagsOf(list).map((t) => `<i>${t}</i>`).join(" ")}</span>` : ""}</button><div class="acts"><button class="text" id="ren-${id}" data-do="rename" data-id="${id}">Rename</button><button class="text" id="copy-${id}" data-do="duplicate" data-id="${id}">Copy</button><button class="text" id="del-${id}" data-do="delete" data-id="${id}">Delete</button></div></li>`).join("")}</ul><h2>Start another</h2>` : "<h2>Start a list</h2>"}
         <button id="import" data-do="import">Import a list</button>
         ${stale ? `<p class="bad">${stale} saved ${stale > 1 ? "lists use" : "list uses"} units that aren't in this version of the data, so can't be opened.</p>` : ""}
         <div class="setup">
@@ -197,7 +204,7 @@
     $("app").innerHTML = `
       <header>
         <nav><button id="home" data-do="home">All lists</button><button id="undo" data-do="undo"${undo.length ? "" : " disabled"}>Undo</button><button id="text" data-do="text">Copy as text</button></nav>
-        <div class="top"><div class="title"><label for="name">List name</label><input id="name" placeholder="Name this list" autocomplete="off" enterkeyhint="done" maxlength="80" value="${esc(list.name)}"><p>${esc(armyName(list))}</p></div>
+        <div class="top"><div class="title"><label for="name">List name</label><input id="name" placeholder="Name this list" autocomplete="off" enterkeyhint="done" maxlength="80" value="${esc(list.name)}"><p>${esc(armyName(list))}</p>${tagRow(TAGS, tagsOf(list), "tag", "Tags")}</div>
         <div class="sum"><strong>${num(total)}</strong> of ${num(list.limit)} points</div></div>
         <div class="meter"><i style="width:${Math.min(100, (total / list.limit) * 100)}%"></i></div>
       </header>
@@ -299,6 +306,8 @@
       if ($(id)) scrollBy(0, $(id).getBoundingClientRect().top - was);
       else ($(`pin-home-${b.id}`) || document.querySelector(`[data-do=pin][data-id="${b.id}"]`))?.focus({ preventScroll: true });
     },
+    tag: (b) => change((l) => { l.tags = TAGS.filter((t) => tagsOf(l).includes(t) !== (t === b.tag)); }),
+    only: (b) => { only = only === b.tag ? "" : b.tag; draw(); },
     rename: (b) => { show(b.id); $("name").focus(); $("name").select(); },
     home: () => show(null),
     duplicate: (b) => { const l = structuredClone(saved[b.id].list); l.name = `${l.name || A.armies.get(l.army).n} copy`; create(l); },

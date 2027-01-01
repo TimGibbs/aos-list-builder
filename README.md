@@ -4,6 +4,10 @@ An army list builder for Warhammer Age of Sigmar. It blocks choices that break a
 
 It's a plain web page with no build step or dependencies: open `index.html`, or host the folder anywhere, such as GitHub Pages. Lists and pinned armies are saved in the browser you make them in.
 
+## Tags
+
+You can tag a list as Tournament, Competitive, Friendly, Narrative or Doubles, and show only the lists with one tag. Tags are labels: they don't change the rules, and they aren't part of the exported text.
+
 ## Seasons
 
 You can build for the 2024-25, 2025-26 or 2026-27 General's Handbook. Each has its own seasonal units, enhancements, formations, lores and battle tactics cards. In 2024-25, only units and Regiments of Renown cost points, and auxiliary units have no surcharge.

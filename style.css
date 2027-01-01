@@ -37,6 +37,9 @@ footer{color:var(--muted);font-size:.8rem;padding-block:24px 32px}
 .saved .open,.army{width:100%;padding:10px 12px}
 .army{min-height:48px}
 .saved .acts{padding:0 12px 10px}
+.tags{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:8px 0}
+.card .tags{margin:6px 0 0}
+.tags i{font-style:normal;font-size:.8rem;padding:1px 8px;border:1px solid var(--accent);border-radius:99px}
 .setup{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:12px 16px;margin-top:12px}
 .setup label,.tick{display:flex;align-items:center;gap:10px;min-height:40px}
 .setup select{width:auto}
