@@ -496,14 +496,19 @@ test("the newest version of a list wins, and making it private always sticks", (
   assert.deepEqual([C.merge(mine, theirs).list, C.merge(mine, theirs).dirty], [1, true]);
   assert.deepEqual([C.merge(mine, { ...theirs, t: 9 }).list, C.merge(mine, { ...theirs, t: 9 }).dirty], [2, false]);
   const off = C.merge(mine, { ...theirs, pub: false, pubT: 4, sid: null });
-  assert.deepEqual([off.list, off.pub, off.sid, off.live], [1, false, null, false], "an edit here keeps, but doesn't republish");
-  const hid = C.merge({ ...mine, t: 2, pub: false, pubT: 8, sid: null, drop: "s" }, theirs);
-  assert.deepEqual([hid.list, hid.pub, hid.drop, hid.dirty], [2, false, "s", true], "hidden here, edited there");
-  const gone = C.merge({ id: "x", t: 9, gone: true, drop: "s", dirty: true }, theirs);
-  assert.deepEqual([gone.gone, gone.sid, gone.drop, gone.dirty], [true, null, "s", true]);
-  assert.deepEqual([C.merge(undefined, theirs).live, C.merge(undefined, theirs).dirty], [true, undefined]);
+  assert.deepEqual([off.list, off.dirty, off.base, off.pub, off.sid, off.live], [1, true, 2, false, null, false], "a draft here keeps, but doesn't republish");
+  const hid = C.merge({ ...mine, t: 2, pub: false, pubT: 8, sid: null, dirty: false, send: true, drop: "s" }, theirs);
+  assert.deepEqual([hid.list, hid.pub, hid.drop, hid.send], [2, false, "s", true], "hidden here, edited there");
+  const gone = C.merge({ id: "x", t: 9, gone: true, drop: "s", send: true }, theirs);
+  assert.deepEqual([gone.gone, gone.sid, gone.drop, gone.send], [true, null, "s", true]);
+  assert.deepEqual([C.merge(undefined, theirs).live, C.merge(undefined, theirs).send], [true, undefined]);
 });
 
 test("new ids put the newest list first", () => {
   assert.match(C.newSid(), /^\d{13}-[0-9a-z]{8}$/);
+});
+
+test("the page and the database rules agree on the daily limit", async () => {
+  const { readFileSync } = await import("node:fs");
+  assert.match(readFileSync(new URL("firestore.rules", import.meta.url), "utf8"), new RegExp(`made <= ${C.DAILY}\\b`));
 });

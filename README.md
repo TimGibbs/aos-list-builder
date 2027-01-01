@@ -18,7 +18,9 @@ You can build for the 2024-25, 2025-26 or 2026-27 General's Handbook. Each has i
 
 These need a Firebase project, named in `config.js`. Without one, lists are only saved in the browser and none of this shows.
 
-- **Public by default:** a new list is published once it's finished and breaks no rules, with or without an account. Lists made before this existed stay private until you choose Make public.
+- **Saving:** nothing is sent until you press Save. Until then changes are a draft in your browser, and leaving the list asks what to do with them. Deleting a saved list, or making it public or private, happens straight away.
+- **Daily limit:** each person can save 20 new lists a day (UTC). To change that, change `DAILY` in `cloud.js` and the same number in `firestore.rules`. Someone without an account can get round it by clearing their browser's data.
+- **Public by default:** a new list is published when you save it, if it's finished and breaks no rules, with or without an account. Lists made before this existed stay private until you choose Make public.
 - **Accounts:** signing in with Google saves your lists to your account, lets you make a list private, and lets you search everyone's public lists by army, season, points, tag, unit or name. Anyone with a link to a public list can open it without an account.
 - **Deleting:** you can delete your account and every list in it from the start page.
 

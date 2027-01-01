@@ -3,9 +3,10 @@
 //
 // users/{uid}/lists/{id}: an account's own lists, which only it can read.
 // shared/{sid}: a public list, { uid, list, has: { term: true }, t }.
+// users/{uid}: how many lists they've made today, { at, made, list, sid }, naming the newest.
 (() => {
   const config = globalThis.AOS_FIREBASE, SDK = "https://www.gstatic.com/firebasejs/13.5.1/";
-  const PAGE = 25;
+  const PAGE = 25, DAILY = 20; // DAILY is also in firestore.rules, which is what enforces it
   let auth, db, A, F; // A and F: the sign-in and database halves of Firebase
 
   let loading;
@@ -34,18 +35,20 @@
   // One list, as this browser and the account each have it. The newest version wins.
   // Whether it's public is settled apart from that, by whichever changed it last, so
   // that editing on one device can't undo making it private on another.
+  // `dirty` is changes not saved yet, and `send` is something still to be sent.
   function merge(mine, theirs) {
     if (!mine) return { ...theirs, live: !!theirs.sid };
     const newer = theirs.t > mine.t || (theirs.t === mine.t && !mine.dirty);
     const body = newer ? theirs : mine;
-    const out = { id: mine.id, t: body.t, list: body.list, gone: body.gone, hold: body.hold, dirty: !newer, drop: mine.drop };
+    const out = { id: mine.id, t: body.t, list: body.list, gone: body.gone, hold: body.hold, dirty: !newer && !!mine.dirty, send: !newer && !!mine.send, drop: mine.drop };
+    if (out.dirty) out.base = theirs.list;
     const see = (mine.pubT || 0) > (theirs.pubT || 0) ? mine : theirs;
     Object.assign(out, { pub: see.pub, pubT: see.pubT, sid: see.sid });
-    if (see === mine && newer) out.dirty = true;
+    if (see === mine && newer) out.send = true;
     if (see === mine && theirs.sid && theirs.sid !== mine.sid) out.drop = theirs.sid;
     if ((out.gone || !out.pub) && out.sid) { out.drop = out.sid; out.sid = null; }
     if (out.drop && out.drop === out.sid) out.drop = null;
-    if (out.drop) out.dirty = true;
+    if (out.drop) out.send = true;
     out.live = !!out.sid && out.sid === theirs.sid;
     return out;
   }
@@ -58,19 +61,34 @@
     if (seenFor !== uid) { seen = null; seenFor = uid; }
     const lists = F.collection(db, "users", uid, "lists");
     const got = await F.getDocs(seen ? F.query(lists, F.where("at", ">", seen)) : lists);
-    const out = [];
+    const out = [], all = !seen;
     for (const d of got.docs) {
       const { list, at, ...r } = d.data();
       if (!seen || at.toMillis() > seen.toMillis()) seen = at;
       out.push({ ...r, id: d.id, list: list ? JSON.parse(list) : undefined });
     }
-    return out;
+    return { lists: out, all };
   }
 
   // Saves one list: to the account if there is one, and to the public lists if `post`.
+  // A list that's new to either counts towards the day's limit.
   async function push(r, post) {
     if (!auth.currentUser) await A.signInAnonymously(auth);
+    const made = (account() && r.fresh) || (post && !r.live);
+    if (!made) return write(r, post);
+    const got = await F.getDoc(F.doc(db, "users", auth.currentUser.uid)), was = got.exists() ? got.data() : null;
+    const today = was && was.at.toDate().toISOString().slice(0, 10) === new Date().toISOString().slice(0, 10);
+    if (today && was.made >= DAILY) throw Object.assign(new Error("No more new lists today"), { code: "limit" });
+    try { await write(r, post, today ? was.made + 1 : 1); } catch (e) {
+      // This device's clock may have the wrong day, so try it as the other one.
+      if (e.code !== "permission-denied" || !was) throw e;
+      if (!today && was.made >= DAILY) throw Object.assign(e, { code: "limit" });
+      await write(r, post, today ? 1 : was.made + 1);
+    }
+  }
+  async function write(r, post, made) {
     const { uid } = auth.currentUser, batch = F.writeBatch(db), now = F.serverTimestamp();
+    if (made) batch.set(F.doc(db, "users", uid), { at: now, made, list: r.id, sid: r.sid || null });
     if (account()) batch.set(F.doc(db, "users", uid, "lists", r.id), {
       t: r.t, at: now, gone: !!r.gone, pub: !!r.pub, pubT: r.pubT || 0, hold: !!r.hold, sid: r.sid || null, ...(r.gone ? {} : { list: JSON.stringify(r.list) })
     });
@@ -131,5 +149,5 @@
     seenFor = null;
   }
 
-  globalThis.AOS_CLOUD = { on: !!config, load, account, newSid, merge, pull, push, search, one, signIn, signOut: () => { seenFor = null; return A.signOut(auth); }, deleteAccount };
+  globalThis.AOS_CLOUD = { on: !!config, DAILY, load, account, newSid, merge, pull, push, search, one, signIn, signOut: () => { seenFor = null; return A.signOut(auth); }, deleteAccount };
 })();

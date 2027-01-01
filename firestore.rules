@@ -9,18 +9,45 @@ service cloud.firestore {
       return request.auth != null && request.auth.token.firebase.sign_in_provider != 'anonymous';
     }
 
+    // How many lists someone has made today (UTC), and the newest. Making one has to
+    // raise this in the same write, which is what holds people to 20 a day. They can't
+    // delete it, or they could start again.
+    match /users/{uid} {
+      function counted() {
+        let d = request.resource.data;
+        return request.auth != null && request.auth.uid == uid
+          && d.keys().hasOnly(['at', 'made', 'list', 'sid'])
+          && d.at == request.time
+          && d.list is string && d.list.size() <= 40
+          && (d.sid == null || (d.sid is string && d.sid.size() <= 40));
+      }
+      allow get: if request.auth != null && request.auth.uid == uid;
+      allow create: if counted() && request.resource.data.made == 1;
+      allow update: if counted() && (resource.data.at.date() == request.time.date()
+        ? request.resource.data.made == resource.data.made + 1 && request.resource.data.made <= 20
+        : request.resource.data.made == 1);
+    }
+    function justMade(field, id) {
+      let d = getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      return d.at == request.time && d[field] == id;
+    }
+
     // An account's own lists.
     match /users/{uid}/lists/{id} {
       function mine() {
         return account() && request.auth.uid == uid;
       }
       allow read, delete: if mine();
-      allow create, update: if mine()
+      function valid() {
+        return mine()
         && id.size() <= 40
         && request.resource.data.keys().hasOnly(['t', 'at', 'gone', 'pub', 'pubT', 'hold', 'sid', 'list'])
         && request.resource.data.at == request.time
         && request.resource.data.t is int
         && request.resource.data.get('list', '').size() <= 8000;
+      }
+      allow create: if valid() && justMade('list', id);
+      allow update: if valid();
     }
 
     // Public lists. Anyone with a link can open one, but searching them takes an account.
@@ -43,7 +70,7 @@ service cloud.firestore {
       allow list: if request.query.limit <= 50 && (account() || maker());
       // The id says when it was made, and search shows the lowest first. A day's grace
       // covers wrong clocks, and stops anyone keeping a list at the top for good.
-      allow create: if valid()
+      allow create: if valid() && justMade('sid', sid)
         && sid.matches('[0-9]{13}-[0-9a-z]{8}')
         && int(sid.split('-')[0]) >= 9999999999999 - request.time.toMillis() - 86400000;
       allow update: if valid() && maker();

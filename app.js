@@ -13,7 +13,9 @@
   //   hold: a copy, which isn't published until it's changed
   //   sid: its id among the public lists, and live: it's really there
   //   drop: a public copy still to be taken down
-  //   dirty: has changes that haven't been sent
+  //   fresh: has never been saved
+  //   dirty: a draft, with changes that haven't been saved, and base: the list before them
+  //   send: saved or deleted here, but the server doesn't have that yet
 
   const local = {
     get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
@@ -30,10 +32,10 @@
   const undo = [];
   const expanded = new Set();
   function commit(list, quiet) {
-    saved[openId] = { ...saved[openId], id: openId, t: Date.now(), list, hold: false, dirty: true };
+    const r = saved[openId];
+    saved[openId] = { ...r, id: openId, t: Date.now(), list, ...(C.on ? { hold: false, dirty: true, base: r.dirty ? r.base : r.list } : {}) };
     keep();
-    syncSoon();
-    if (!quiet) draw();
+    if (!quiet) draw(); else if ($("save-slot")) $("save-slot").innerHTML = saveButton();
   }
   function change(f) {
     const list = structuredClone(current());
@@ -45,10 +47,10 @@
   const typed = (f) => { const l = structuredClone(current()); f(l); commit(l, true); };
   const show = (id) => { leaveIdeas(); openId = id; local.set(OPEN, id); undo.length = 0; expanded.clear(); draw(); scrollTo(0, 0); };
   // New lists are public, unless they're a copy of one that isn't.
-  const create = (list, { pub = true, hold = false } = {}) => {
+  const create = (list, { pub = true, hold = false, dirty = true } = {}) => {
     const id = `l${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`, t = Date.now();
-    saved[id] = { id, t, list, dirty: true, ...(C.on ? { pub, pubT: t, hold } : {}) };
-    keep(); syncSoon(); show(id);
+    saved[id] = { id, t, list, ...(C.on ? { pub, pubT: t, hold, dirty, fresh: true } : {}) };
+    keep(); show(id);
   };
   const unitIn = (list, key) => A.everyUnit(list).find((u) => u.key === key);
 
@@ -221,7 +223,7 @@
         <div class="sum"><strong>${num(total)}</strong> of ${num(list.limit)} points</div></div>
         <div class="meter"><i style="width:${Math.min(100, (total / list.limit) * 100)}%"></i></div>
       </header>
-      <div id="status" class="band${over > 0 ? " over" : ""}" role="status"><span>${status}</span><span>${over > 0 ? `${num(over)} over` : `${num(list.limit - total)} left`}</span></div>
+      <div id="status" class="band${over > 0 ? " over" : ""}" role="status"><span>${status}</span><span class="left">${over > 0 ? `${num(over)} over` : `${num(list.limit - total)} left`}<span id="save-slot">${saveButton()}</span></span></div>
       <main class="band cols"><div>
         ${issues.length || hints.length ? `<ul class="issues">${issues.map((i) => `<li class="${i.level === "todo" ? "" : "bad"}"><b>${esc(i.msg)}</b></li>`).join("")}${hints.map((h) => `<li class="mute">${esc(h)}</li>`).join("")}</ul>` : ""}
         ${list.regiments.map((g) => regiment(list, g)).join("")}
@@ -309,30 +311,42 @@
   // ---------- Accounts and syncing ----------
 
   let account = (C.on && local.get(ACCOUNT)) || null; // { uid, name }
-  let trouble = "", syncing = null, syncTimer, again = false;
+  let trouble = "", limited = false, syncing = null, again = false;
   const live = (r) => usable(r) && !r.gone;
   const wantsPost = (r) => live(r) && r.pub && !r.hold && A.finished(r.list);
-  // Changes are sent a few at a time, not one for every tap.
-  function syncSoon(ms = 4000) { if (!C.on) return; clearTimeout(syncTimer); syncTimer = setTimeout(sync, ms); }
-  const needsSend = (r) => r.dirty && (account || r.drop || wantsPost(r));
+  // Nothing goes to the server until it's saved, deleted, or made public or private.
+  const needsSend = (r) => r.send && (account || r.drop || wantsPost(r));
+  // A list that's only kept in this browser has nothing to save.
+  const unsaved = (r) => C.on && !!r && live(r) && !!r.dirty && !r.send && !!(account || r.pub);
+  const settled = { send: false, dirty: false, base: undefined, fresh: false };
 
   function sync() {
-    if (!C.on || (!account && !Object.values(saved).some(needsSend))) return Promise.resolve();
-    clearTimeout(syncTimer);
+    if (!C.on) return Promise.resolve();
+    for (const r of Object.values(saved)) if (r.send && live(r) && !needsSend(r)) saved[r.id] = { ...r, ...settled };
+    keep();
+    if (!account && !Object.values(saved).some(needsSend)) return Promise.resolve();
     if (syncing) { again = true; return syncing; }
     return (syncing = (async () => { do { again = false; await syncOnce(); } while (again); })().finally(() => { syncing = null; }));
   }
   async function syncOnce() {
     const before = trouble, seen = () => Object.values(saved).map((r) => `${r.id} ${r.live} ${!r.gone}`).join(), was = seen();
     let changed = false;
-    trouble = "";
+    trouble = ""; limited = false;
     try {
       await C.load();
       // Signed out elsewhere, or Google ended it: keep the lists here until they sign in again.
       if (account && C.account()?.uid !== account.uid) trouble = "sign-in";
       else {
-        if (account) for (const r of await C.pull()) {
+        const { lists, all } = account ? await C.pull() : { lists: [] };
+        // Anything the account doesn't have has to be saved to it as new.
+        if (all) { const has = new Set(lists.map((r) => r.id)); for (const r of Object.values(saved)) if (live(r) && !r.fresh && !has.has(r.id)) saved[r.id] = { ...r, fresh: true, dirty: true, live: false, sid: r.send ? r.sid : null }; }
+        for (const r of lists) {
           const mine = saved[r.id], now = C.merge(mine, r);
+          // A draft that's older than what another device saved is kept as a list of its own.
+          if (mine && live(mine) && (mine.dirty || mine.send) && now.list !== mine.list && A.text(mine.list) !== (r.list && usable(r) ? A.text(r.list) : "")) {
+            const id = `${r.id}-${Date.now().toString(36)}`.slice(-40);
+            saved[id] = { id, t: mine.t, list: { ...mine.list, name: `${mine.list.name || "List"} (draft)`.slice(0, 80) }, pub: false, pubT: mine.t, dirty: true, fresh: true };
+          }
           if (!mine || now.t !== mine.t || now.pub !== mine.pub) { changed = true; if (r.id === openId) undo.length = 0; }
           saved[r.id] = now;
         }
@@ -343,9 +357,14 @@
           if (post && !r.sid) { r = saved[id] = { ...r, sid: C.newSid() }; keep(); }
           try {
             await C.push(r, post);
-            const now = saved[id], done = { live: !!r.sid, drop: now.drop === r.drop ? null : now.drop };
-            saved[id] = { ...now, ...done, dirty: now !== r };
-          } catch (e) { console.warn("Couldn't send a list", e); trouble ||= e.code || "offline"; }
+            const now = saved[id], done = { live: !!r.sid && now.sid === r.sid, drop: now.drop === r.drop ? null : now.drop };
+            saved[id] = now === r ? { ...now, ...done, ...settled } : { ...now, ...done, fresh: false, base: now.dirty ? r.list : undefined, send: !!(done.drop || now.gone || now.pubT !== r.pubT) };
+          } catch (e) {
+            console.warn("Couldn't send a list", e);
+            // Over the day's limit, so it goes back to being a draft.
+            if (e.code === "limit") { saved[id] = { ...saved[id], send: !!saved[id].drop, dirty: true, ...(r.live ? {} : { sid: null }) }; limited = true; }
+            else trouble ||= e.code || "offline";
+          }
         }
       }
     } catch (e) { console.warn("Couldn't sync", e); trouble = e.code || "offline"; }
@@ -357,27 +376,61 @@
   const TROUBLE = { "sign-in": "You've been signed out. Sign in again to save these to your account.", "resource-exhausted": "The free service has hit its limit for today. Your changes are safe in this browser, and will be sent later." };
   function accountLine() {
     const unsent = Object.values(saved).some(needsSend);
-    const state = trouble && unsent || trouble === "sign-in" ? TROUBLE[trouble] || "Couldn't reach the server. Your changes are safe in this browser, and will be sent later." : account ? (unsent ? "Saving to your account…" : "Your lists are saved to your account.") : "";
+    const drafts = Object.values(saved).filter(unsaved).length, state = trouble && unsent || trouble === "sign-in" ? TROUBLE[trouble] || "Couldn't reach the server. Your changes are safe in this browser, and will be sent later." : account ? (unsent ? "Saving to your account…" : drafts ? `${drafts} ${drafts > 1 ? "lists have" : "list has"} changes you haven't saved.` : "Your lists are saved to your account.") : "";
     return `<p class="who">${account ? `Signed in as ${esc(account.name)}. ` : ""}<span id="sync-state"${trouble && state ? ' class="bad"' : ""}>${state}</span></p>
       <div class="acts">${trouble === "sign-in" ? `<button class="text" id="sign-in" data-do="sign-in">Sign in again</button>` : ""}${account ? `<button class="text" id="sign-out" data-do="sign-out">Sign out</button><button class="text" id="delete-account" data-do="delete-account">Delete account</button>` : ""}<button class="text" id="about" data-do="about">Privacy</button></div>`;
   }
-  const publicNote = () => (C.on ? `<p class="note">New lists are public. Once one is finished and breaks no rules, anyone with an account can find it. ${account ? "You can make any list private." : "To make one private, sign in."}</p>` : "");
+  const publicNote = () => (C.on ? `<p class="note">New lists are public. Once you save one that's finished and breaks no rules, anyone with an account can find it. You can save ${C.DAILY} new lists a day. ${account ? "You can make any list private." : "To make one private, sign in."}</p>` : "");
 
-  const seenBy = (r) => (r.pub ? (r.live ? "Public" : r.hold ? "Copy, not public until you change it" : "Not public yet") : account ? "Private" : "Only in this browser");
+  const seenBy = (r) => (needsSend(r) ? "Waiting to be saved" : unsaved(r) || (r.fresh && (account || r.pub)) ? (r.fresh ? "Draft, not saved yet" : `${r.pub ? "Public" : "Private"}, with changes you haven't saved`) : r.pub ? (r.live ? "Public" : r.hold ? "Copy, not public until you change it" : "Not public yet") : account ? "Private" : "Only in this browser");
   function visibility(r) {
     if (!C.on) return "";
-    const ok = A.finished(r.list);
+    const ok = A.finished(r.list), draft = unsaved(r) || r.fresh;
     const say = !r.pub ? (account ? "Private. Only you can see this list." : "Only in this browser. Nobody else can see this list.")
-      : r.live ? `Public. Anyone with an account can find this list, and anyone with its link can open it.${ok ? "" : " They see it as it was when it was last finished."}`
-      : r.hold ? "This is a copy. It will be public once you change it."
-      : ok ? (trouble ? "Waiting to be made public." : "Making this public…") : "This will be public once it's finished and breaks no rules.";
+      : r.live ? `Public. Anyone with an account can find this list, and anyone with its link can open it.${draft || !ok ? " They see the last finished version you saved." : ""}`
+      : r.hold ? "This is a copy. It will be public once you change it and save it."
+      : !ok ? "This will be public once it's finished, breaks no rules and is saved." : draft ? "This will be public once you save it." : trouble ? "Waiting to be made public." : "Making this public…";
     return `<div class="vis"><span>${say}</span><div class="acts">${r.pub && r.live ? `<button class="text" id="link" data-do="link" data-id="${esc(r.sid)}">Copy link</button>` : ""}${r.pub ? `<button class="text" id="private" data-do="private">Make private</button>` : `<button class="text" id="public" data-do="public">Make public</button>`}</div></div>`;
   }
   function setPublic(pub) {
     const r = saved[openId], t = Date.now();
-    saved[openId] = { ...r, pub, pubT: t, hold: false, dirty: true, ...(pub ? {} : { sid: null, live: false, drop: r.sid || r.drop }) };
-    keep(); draw(); syncSoon(0);
+    // On a list that's been saved this happens straight away, along with any other changes.
+    saved[openId] = { ...r, t, pub, pubT: t, hold: false, send: !r.fresh, ...(pub ? {} : { sid: null, live: false, drop: r.sid || r.drop }) };
+    keep(); draw();
+    if (!r.fresh) sync().then(() => { if (limited) toast(LIMIT); });
   }
+
+  const LIMIT = `You've saved ${C.DAILY} new lists today, the most allowed. This one is a draft in this browser, so save it tomorrow.`;
+  function saveButton() {
+    const r = saved[openId];
+    if (!C.on || !r || !(account || r.pub)) return "";
+    const can = (r.dirty || r.fresh) && !r.send;
+    return `<button class="main" id="save" data-do="save"${can ? "" : " disabled"}>${can ? "Save" : r.send ? (trouble ? "Waiting" : "Saving…") : "Saved"}</button>`;
+  }
+  async function save(id) {
+    if (trouble === "sign-in") return showSignIn("You've been signed out. Sign in again to save this list.");
+    saved[id] = { ...saved[id], t: Date.now(), send: true };
+    keep(); draw();
+    await sync();
+    const r = saved[id];
+    if (!r || r.gone) return;
+    draw();
+    toast(limited && r.dirty ? LIMIT : r.send ? "Couldn't reach the server. It will be saved when you're back online." : r.live && A.finished(r.list) ? "Saved, and public" : "Saved");
+  }
+  function askToSave() {
+    const r = saved[openId];
+    dialog("Save your changes?", `<p>${esc(r.list.name || "This list")} has changes you haven't saved.</p><p class="acts"><button class="main" id="leave-save" data-do="leave-save">Save</button><button id="leave-draft" data-do="leave-draft">Keep as a draft in this browser</button><button id="leave-discard" data-do="leave-discard">${r.fresh ? "Delete this list" : "Discard the changes"}</button></p>`, "Keep editing");
+  }
+  function discard() {
+    const r = saved[openId], id = openId;
+    $("picker").close();
+    show(null);
+    if (r.fresh) return actions.delete({ id });
+    saved[id] = { ...r, list: r.base, dirty: false, base: undefined };
+    keep(); draw(); toast("Changes discarded");
+  }
+  // Closing the tab. Phones often don't ask, but the draft is there next time.
+  addEventListener("beforeunload", (e) => { const r = saved[openId]; if (route() === null && (unsaved(r) || r?.send)) e.preventDefault(); });
 
   function dialog(title, body, close = "Done") {
     picking = null;
@@ -401,12 +454,14 @@
       const had = account, { moved } = await C.signIn();
       account = C.account();
       local.set(ACCOUNT, account);
-      for (const [id, r] of Object.entries(saved)) {
+      // Everything here is new to the account, unless it's the one they were signed in to.
+      if (had?.uid !== account.uid) for (const [id, r] of Object.entries(saved)) {
         // Another account's lists are already saved there, apart from any unsent changes.
-        if (had && had.uid !== account.uid && !r.dirty && usable(r)) { delete saved[id]; continue; }
+        if (had && !r.dirty && !r.send && usable(r)) { delete saved[id]; continue; }
         // Public lists under an id this account can't use go up again under a new one.
-        const other = moved || (had && had.uid !== account.uid);
-        saved[id] = { ...r, dirty: true, ...(other ? { sid: null, live: false, drop: null } : {}) };
+        const other = moved || had;
+        if (r.gone && (other || !r.drop)) { delete saved[id]; continue; }
+        saved[id] = { ...r, send: true, fresh: true, ...(other ? { sid: null, live: false, drop: null } : {}) };
       }
       keep();
       $("picker").close();
@@ -415,6 +470,7 @@
       Object.assign(ideas, { found: null, next: null, error: "" });
       draw();
       await sync();
+      if (limited) toast(`Only ${C.DAILY} new lists can be saved a day. The rest are drafts, so save them tomorrow.`);
     } catch (e) { button.disabled = false; failed(e); }
   }
   const forget = () => {
@@ -422,7 +478,10 @@
     account = null; trouble = "";
     local.set(ACCOUNT, null); keep(); show(null);
   };
-  async function signOut() {
+  async function signOut(b, el, lose) {
+    const drafts = Object.values(saved).filter(unsaved);
+    if (drafts.length && !lose) return dialog("Sign out and lose your changes?", `<p>These have changes you haven't saved: ${drafts.map((r) => esc(r.list.name || armyName(r.list))).join(", ")}.</p><p>Signing out takes your lists off this browser. To keep the changes, go back and save them first.</p><p><button class="main" id="sign-out-lose" data-do="sign-out-lose">Sign out without saving</button></p>`, "Cancel");
+    if ($("picker").open) $("picker").close();
     await sync();
     if (trouble || Object.values(saved).some((r) => needsSend(r) && (r.gone || usable(r)))) {
       if (trouble === "sign-in") return showSignIn("Sign in again first, so that your latest changes are saved to your account.");
@@ -440,11 +499,11 @@
   }
   function showAbout() {
     dialog("Privacy", `
-      <h3>Without an account</h3><p>Your lists are saved in this browser. Finished lists are also public, unless this page says a list is only in this browser. To change or remove a public list, use the browser you made it in. If you clear this site's data, you lose that, so sign in if you want to keep control of your lists.</p>
-      <h3>With an account</h3><p>Google gives this site your name, email address and profile picture. They're used only to sign you in. Your lists are saved to your account, and private ones can only be opened by you and whoever runs this site.</p>
+      <h3>Without an account</h3><p>Your lists are saved in this browser. Finished lists are also public once you save them, unless this page says a list is only in this browser. To change or remove a public list, use the browser you made it in. If you clear this site's data, you lose that, so sign in if you want to keep control of your lists.</p>
+      <h3>With an account</h3><p>Google gives this site your name, email address and profile picture. They're used only to sign you in. Lists you save go to your account, and private ones can only be opened by you and whoever runs this site.</p>
       <h3>Public lists</h3><p>Anyone with an account can find a public list, and anyone with its link can open it. They can see its name and tags, and copy it. It doesn't show who made it, so leave out anything personal. Making a list private or deleting it takes it out of the search, but not out of copies people have made.</p>
       <h3>Where it's kept</h3><p>In Google's Firebase, which also receives your IP address when you search, publish or sign in. There are no adverts or tracking.</p>
-      <h3>Deleting it</h3><p>Delete account, on the start page, removes your account and every list in it. For anything else, <a href="https://github.com/TimGibbs/aos-list-builder/issues">ask on GitHub</a>.</p>`);
+      <h3>Deleting it</h3><p>Delete account, on the start page, removes your account and every list in it. All that stays is a count of the lists you made on your last day, which has no name or email address with it. For anything else, <a href="https://github.com/TimGibbs/aos-list-builder/issues">ask on GitHub</a>.</p>`);
   }
 
   // ---------- Searching public lists ----------
@@ -541,7 +600,7 @@
   // ---------- Events ----------
 
   const actions = {
-    start: (b) => create(A.newList(b.id, size, legends || undefined, season)),
+    start: (b) => create(A.newList(b.id, size, legends || undefined, season), { dirty: false }),
     open: (b) => show(b.id),
     // Keeps the tapped row still while the pinned section above it changes.
     pin: (b, { id }) => {
@@ -554,10 +613,15 @@
     tag: (b) => change((l) => { l.tags = TAGS.filter((t) => tagsOf(l).includes(t) !== (t === b.tag)); }),
     only: (b) => { only = only === b.tag ? "" : b.tag; draw(); },
     rename: (b) => { show(b.id); $("name").focus(); $("name").select(); },
-    home: () => show(null),
+    home: () => { if (unsaved(saved[openId])) askToSave(); else show(null); },
+    save: () => save(openId),
+    "leave-save": () => { const id = openId; $("picker").close(); show(null); save(id); },
+    "leave-draft": () => { $("picker").close(); show(null); toast("Kept as a draft in this browser"); },
+    "leave-discard": discard,
+    "sign-out-lose": () => signOut(null, null, true),
     duplicate: (b) => { const l = structuredClone(saved[b.id].list); l.name = `${l.name || A.armies.get(l.army).n} copy`; create(l, { pub: !!saved[b.id].pub, hold: true }); },
-    delete: (b) => { const r = saved[b.id]; saved[b.id] = { id: b.id, t: Date.now(), gone: true, drop: r.sid || r.drop, dirty: true }; undoDelete = r; keep(); syncSoon(); draw(); $("toast").innerHTML = `List deleted. <button class="text" data-do="restore" style="pointer-events:auto">Undo</button>`; $("toast").className = "on"; clearTimeout(toastTimer); toastTimer = setTimeout(() => ($("toast").className = ""), 7000); },
-    restore: () => { if (undoDelete) { saved[undoDelete.id] = { ...undoDelete, t: Date.now(), sid: null, live: false, drop: saved[undoDelete.id]?.drop, dirty: true }; keep(); syncSoon(); undoDelete = null; $("toast").className = ""; draw(); } },
+    delete: (b) => { const r = saved[b.id]; saved[b.id] = { id: b.id, t: Date.now(), gone: true, drop: r.sid || r.drop, pub: r.pub, pubT: r.pubT, send: C.on && !r.fresh }; undoDelete = r; keep(); sync(); draw(); $("toast").innerHTML = `List deleted. <button class="text" data-do="restore" style="pointer-events:auto">Undo</button>`; $("toast").className = "on"; clearTimeout(toastTimer); toastTimer = setTimeout(() => ($("toast").className = ""), 7000); },
+    restore: () => { if (undoDelete) { const r = undoDelete; saved[r.id] = r.fresh || !C.on ? r : { ...r, t: Date.now(), sid: null, live: false, drop: saved[r.id]?.drop, send: true }; keep(); sync(); undoDelete = null; $("toast").className = ""; draw(); } },
     undo: () => { const u = undo.pop(); if (u) commit(u.list); },
     text: () => showText(),
     import: showImport,
@@ -655,8 +719,8 @@
   addEventListener("hashchange", () => { $("picker").close(); draw(); scrollTo(0, 0); });
   addEventListener("popstate", () => draw());
   addEventListener("online", () => sync());
-  // Leaving sends what's waiting, and coming back fetches changes from other devices.
-  addEventListener("visibilitychange", () => sync());
+  // Coming back fetches changes from other devices.
+  addEventListener("visibilitychange", () => { if (!document.hidden) sync(); });
 
   draw();
   sync();
@@ -672,7 +736,7 @@
       if (!res.ok) return;
       const live = versions(new DOMParser().parseFromString(await res.text(), "text/html"));
       // Once for each version, and never under an open dialog, which may hold typing.
-      if (live === mine || sessionStorage.getItem("aos-update") === live || document.querySelector("dialog[open]")) return;
+      if (live === mine || sessionStorage.getItem("aos-update") === live || document.querySelector("dialog[open]") || unsaved(saved[openId]) || syncing) return;
       sessionStorage.setItem("aos-update", live);
       location.reload();
     } catch { /* offline, or storage blocked: carry on with this version */ }
