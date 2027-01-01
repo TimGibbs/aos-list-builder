@@ -28,6 +28,7 @@ The app's export leaves out some things, such as the stages of a Seraphon Great 
 | `rules.js` | The list-building rules, and reading and writing lists as text. No page code. |
 | `app.js`, `index.html`, `style.css` | The page. It has the same look as [aos-trackers](https://github.com/TimGibbs/aos-trackers). |
 | `themes.css` | Each faction's colours, made from aos-trackers by `scripts/build-themes.mjs`. |
+| `icons/` | The site icon. `icon.svg` is for browser tabs and `home-screen.svg` for phone home screens. If you change one, export its PNG again: `icon-32.png` or `home-screen-180.png`. |
 | `rules.test.mjs` | Tests for the rules. |
 | `scripts/build-data.mjs` | Makes `data.js` from the app's data dump and the list of our ids, neither of which is kept here. |
 
