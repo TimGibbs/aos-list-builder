@@ -1,5 +1,11 @@
 -- Made by scripts/build-names.mjs. Run it in the SQL editor after 001-setup.sql, and again
 -- whenever data.js changes. Prices are today's: saved lists keep the ones they had.
+insert into public.points_updates (date, name, army_ids) values
+('2026-06-29','General''s Handbook 2026-27',null),
+('2026-09-23','September 2026',null),
+('2026-12-16','December 2026',null)
+on conflict (date) do update set name = excluded.name, army_ids = excluded.army_ids;
+
 insert into public.armies (id, name, alliance, parents) values
 ('xgb9p7','Aelementiri Conclave','Order','{chvrpw}'),
 ('sv6h4z','Allies of the Free Cities','Order','{t7sxr1}'),

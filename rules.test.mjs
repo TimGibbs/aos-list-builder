@@ -511,3 +511,27 @@ test("the database files match the page", async () => {
   assert.match(file("database/001-setup.sql"), new RegExp(`daily_limit constant int := ${C.DAILY};`));
   assert.ok(existsSync(new URL(file("cloud.js").match(/LIBRARY = "(.+?)"/)[1], import.meta.url)));
 });
+
+test("a list made before the newest points update is flagged until it changes", () => {
+  const l = finishedList(), newest = D.points.at(-1);
+  A.stamp(l);
+  assert.deepEqual([l.on, l.paid, A.outdated(l)], [newest.date, A.points(l).total, null]);
+  Object.assign(l, { dated: "2026-10-03", on: "2026-09-23", paid: 190 });
+  assert.deepEqual(A.outdated(l), { update: newest, was: 190, now: A.points(l).total });
+  assert.deepEqual(A.outdated(A.clean(JSON.parse(JSON.stringify(l)))), A.outdated(l), "kept in a public list");
+  assert.equal(A.clean({ ...l, on: "<b>" }).on, undefined);
+  const renamed = structuredClone(l); renamed.name = "x"; renamed.tags = ["Doubles"];
+  assert.ok(A.sameBuild(l, renamed));
+  aux(renamed, "Liberators");
+  assert.ok(!A.sameBuild(l, renamed));
+  const old = finishedList();
+  A.stampOld(old, Date.parse("2026-10-03T12:00:00Z"));
+  assert.deepEqual([old.on, A.outdated(old).was], ["2026-09-23", null]);
+});
+
+test("an update that changed one army only flags that army", () => {
+  const l = finishedList(); A.stamp(l);
+  const other = { date: "2099-01-01", n: "Battletome", a: [army("Skaven")] };
+  D.points.push(other);
+  try { assert.equal(A.outdated(l), null); other.a = [l.army]; assert.equal(A.outdated(l).update, other); } finally { D.points.pop(); }
+});

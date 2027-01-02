@@ -4,7 +4,8 @@
 // A list looks like this (units always carry a unique `key`):
 //   { army, season, limit, legends, formation, general, terrain, lores: {spell, prayer, manifestation},
 //     regiments: [{ key, units: [leader, ...] }], aux: [unit],
-//     renown: { id, units: [unit] }, cards: [id], stages: [text, text, text] }
+//     renown: { id, units: [unit] }, cards: [id], stages: [text, text, text],
+//     dated, on, paid: see "Which points a list was made on" }
 //   unit: { key, id, x2: reinforced, e: [enhancement ids], g: { gearGroupId: { optionId: count } } }
 (() => {
   const D = globalThis.AOS_DATA;
@@ -617,6 +618,31 @@
   const TAGS = ["Tournament", "Competitive", "Friendly", "Narrative", "Doubles"]; // only labels: they change no rules
   const finished = (list) => !check(list).length;
 
+  // ---------- Which points a list was made on ----------
+  // A list has `dated`, the day it last changed, `on`, the date of the points update it
+  // used, and `paid`, what it came to. The update is kept rather than worked out from the
+  // day, because the data here can be behind for a while after an update comes out.
+
+  const day = (ms) => new Date(ms).toISOString().slice(0, 10);
+  const updatesFor = (army) => D.points.filter((u) => !u.a || u.a.includes(army));
+  function stamp(list, now = Date.now()) {
+    Object.assign(list, { dated: day(now), on: updatesFor(list.army).at(-1).date, paid: points(list).total });
+  }
+  // For a list from before these were kept.
+  function stampOld(list, changed) {
+    Object.assign(list, { dated: day(changed), on: updatesFor(list.army).filter((u) => u.date <= day(changed)).at(-1)?.date || D.points[0].date });
+  }
+  // The newest update a list isn't on, and what the list came to before and after. Null if it's current.
+  function outdated(list) {
+    const update = updatesFor(list.army).at(-1);
+    return list.on && list.on < update.date ? { update, was: list.paid ?? null, now: points(list).total } : null;
+  }
+  // Whether two versions are the same apart from things that can't affect points.
+  function sameBuild(a, b) {
+    const bare = ({ name, tags, stages, dated, on, paid, ...l }) => JSON.stringify(l);
+    return bare(a) === bare(b);
+  }
+
   // A list someone else made can hold anything, so this builds a new one from only
   // what the data knows. Gives null for a list this version of the data can't show.
   function clean(x) {
@@ -660,6 +686,8 @@
         take(x.renown.units, 20, index(r.u), list.renown.units);
       }
       list.general = general.key;
+      const date = (s) => (/^\d{4}-\d\d-\d\d$/.test(s) && !isNaN(new Date(s)) ? s : undefined);
+      if (date(x.dated) && date(x.on)) Object.assign(list, { dated: x.dated, on: x.on, paid: Number.isInteger(x.paid) ? x.paid : undefined });
       return list;
     } catch { return null; }
   }
@@ -673,6 +701,6 @@
   globalThis.AOS = {
     armies, renown, unitOf, isHero, has, inArmy, isWarmaster, choices, tablesFor, gearFor, gearMax, unitPoints, enhancementPoints, surcharge, points, places, usesPlace,
     check, hints, blocked, newList, newUnit, addRegiment, addMember, addAux, setRenown, setReinforced, setSeason, seasonOf, remove, isCompanion, everyUnit, text, parse,
-    TAGS, finished, clean, unitName, searchable, slug, SERAPHON, MAX_REGIMENTS
+    TAGS, finished, stamp, stampOld, outdated, sameBuild, clean, unitName, searchable, slug, SERAPHON, MAX_REGIMENTS
   };
 })();

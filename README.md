@@ -36,7 +36,7 @@ A free project pauses after about a week with no use, and has no automatic backu
 
 ### Asking your own questions
 
-In the SQL editor, `stats.lists`, `stats.list_units` and `stats.list_options` have the saved lists with names filled in and nothing about who made them. They include private and unfinished lists, which `is_public` and `is_finished` tell apart.
+In the SQL editor, `stats.lists`, `stats.list_units` and `stats.list_options` have the saved lists with names filled in and nothing about who made them. They include private and unfinished lists, which `is_public` and `is_finished` tell apart. `on_current_points` is false for a list made before the newest points update.
 
 ```sql
 -- The most used units in each army, and how often they're reinforced
@@ -66,6 +66,12 @@ To take down someone's public list: `update lists set is_public = false, visibil
 
 The tables are standard Postgres, and everything about them is in `database/`. To grow on Supabase, upgrade the project. To go elsewhere, copy the data with `pg_dump`. What depends on Supabase is the accounts at the top of `001-setup.sql`, and `cloud.js`, which is the only file on the page that talks to it. Accounts are the harder part, as people would need matching to their new sign-ins.
 
+## Points updates
+
+Each list shows the day it last changed. It also keeps which points update it was made on, so one from before the newest update is marked "Not on current points", with what it came to then and now. Changing it, or choosing Use current points, clears that.
+
+The app's data doesn't say when its points are from, so `points-updates.json` lists each update. When prices change, `build-data.mjs` stops until you add the new one. If an update only changed some armies, give it `"armies": ["Army name"]`, so that other lists aren't marked.
+
 ## Import and export
 
 **Copy as text** lays a list out the way the official app's export does. **Import a list** reads that layout back, from the app or from here. It accepts lists that break a rule, and tells you about anything it couldn't match, such as a unit that has since left the game.
@@ -77,6 +83,7 @@ The app's export leaves out some things, such as the stages of a Seraphon Great 
 | File | What it is |
 | --- | --- |
 | `data.js` | Names, points, stats, keywords and list-building limits, with our own ids. No rules text. |
+| `points-updates.json` | The date of each points update. |
 | `rules.js` | The list-building rules, and reading and writing lists as text. No page code. |
 | `cloud.js`, `config.js` | Accounts and public lists, and the Supabase project they use. No page code. |
 | `database/` | The tables, who can do what with them, and the names of every army, unit and option. |

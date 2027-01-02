@@ -239,7 +239,15 @@ const renown = db.ability_group.filter((g) => g.abilityGroupType === "regimentOf
   }).sort(byName)
 })).sort(byName);
 
+// The dump doesn't say when its points are from, so points-updates.json does, oldest
+// first. Give an update "armies", a list of names, if it only changed theirs.
+const pointsUpdates = JSON.parse(readFileSync(new URL("../points-updates.json", import.meta.url), "utf8")).map((u) => tidy({
+  date: u.date, n: u.name, a: u.armies?.map((n) => (armies.find((a) => a.n === n) || unknown(n)).id)
+}));
+function unknown(n) { throw new Error(`points-updates.json has an army called ${n}, which isn't in the data`); }
+
 const data = {
+  points: pointsUpdates,
   seasons: seasons.map(({ pack, ...s }) => tidy(s)),
   cards: db.battle_tactic_card.map((c) => ({ ...named(c), s: [seasons.find((s) => s.pack === c.battlepackId).id] })).sort(byName),
   lores: lores.filter((l) => !l.factionId).map(lore).sort(byName),
@@ -263,6 +271,20 @@ function ownId(theirs) {
   return ids[theirs];
 }
 const text = lines.join(",\n").replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi, ownId);
+
+// Saved lists are flagged by the newest update, so new prices need a new entry.
+if (existsSync(out)) {
+  const before = {}, after = {};
+  new Function("globalThis", readFileSync(out, "utf8"))(before);
+  new Function("globalThis", `globalThis.AOS_DATA = {${text}}`)(after);
+  const prices = ({ AOS_DATA: d }) => new Map([d, ...d.armies].flatMap((a) => [...(a.tables || []).flatMap((t) => t.o), ...(a.lores || []), ...(a.formations || []), ...(a.terrain || [])])
+    .concat(d.units, d.renown).map((r) => [r.id, r]));
+  const was = prices(before), changed = [...prices(after).values()].filter((r) => was.has(r.id) && (was.get(r.id).p || 0) !== (r.p || 0));
+  if (changed.length && before.AOS_DATA.points?.at(-1).date === pointsUpdates.at(-1).date) {
+    console.error(`${changed.length} prices have changed, such as ${changed[0].n}. Add the update's date to points-updates.json, then run this again.`);
+    process.exit(1);
+  }
+}
 writeFileSync(idsFile, `${JSON.stringify(ids, Object.keys(ids).sort(), 1)}\n`);
 writeFileSync(out, `globalThis.AOS_DATA = {\n${text}\n};\n`);
 console.log(`${used.size - known} new ids, ${used.size} in all`);
