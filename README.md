@@ -18,8 +18,8 @@ You can build for the 2024-25, 2025-26 or 2026-27 General's Handbook. Each has i
 
 These need a [Supabase](https://supabase.com/) project, named in `config.js`. Without one, lists are only saved in the browser and none of this shows.
 
-- **Saving:** nothing is sent until you press Save. Until then changes are a draft in your browser, and leaving the list asks what to do with them. Deleting a saved list, or making it public or private, happens straight away.
-- **Public by default:** a new list can be found once you save it, as long as it's finished and breaks no rules, with or without an account. Lists made before this existed stay private until you choose Make public.
+- **Saving:** nothing is sent until you press Save. Leaving a list with unsaved changes asks whether to save or discard them. If the page is closed instead, they're kept in the browser and shown under Not saved yet. Tags and links only work once a list is saved. Deleting a saved list, or making it public or private, happens straight away.
+- **Public by default:** a new list can be found once you save it, as long as it's finished and breaks no rules, with or without an account. Lists made before this existed are unsaved drafts, and nothing is published until you save them.
 - **Accounts:** signing in with Google saves your lists to your account, lets you make a list private, and lets you search everyone's public lists by army, season, points, tag, unit or name. Anyone with a link to a public list can open it without an account.
 - **Daily limit:** each person can save 20 new lists a day (UTC). To change that, change `DAILY` in `cloud.js` and `daily_limit` in `database/001-setup.sql`, then run that file again. Someone without an account can get round it by clearing their browser's data, up to Supabase's own limit on new visitors from one address.
 - **Deleting:** you can delete your account and every list in it from the start page.

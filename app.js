@@ -4,7 +4,7 @@
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   const num = (n) => n.toLocaleString("en-GB");
   const LORES = { spell: "Spell lore", prayer: "Prayer lore", manifestation: "Manifestation lore" };
-  const STORE = "aos-lists-v1", OPEN = "aos-open-v1", PINS = "aos-pins-v1", FOLDS = "aos-folds-v1", ACCOUNT = "aos-account-v1";
+  const STORE = "aos-lists-v1", OPEN = "aos-open-v1", PINS = "aos-pins-v1", FOLDS = "aos-folds-v1", ACCOUNT = "aos-account-v1", ASKED = "aos-asked-v1";
   const { TAGS } = A;
 
   // ---------- Saved lists ----------
@@ -22,6 +22,8 @@
   };
   const usable = (r) => r && r.id && (r.gone || (r.list && A.armies.has(r.list.army) && A.everyUnit(r.list).every((u) => A.unitOf(u))));
   let saved = local.get(STORE) || {};
+  // Lists from before there was anywhere to save them are drafts, and private until someone says otherwise.
+  if (C.on) for (const r of Object.values(saved)) if (!r.gone && r.pub === undefined) Object.assign(r, { pub: false, pubT: 0, fresh: true, dirty: true });
   let openId = local.get(OPEN);
   const keep = () => local.set(STORE, saved);
 
@@ -68,7 +70,7 @@
 
   const tagsOf = (list) => TAGS.filter((t) => list.tags?.includes(t));
   // A row of tags to switch on and off.
-  const tagRow = (tags, on, act, title) => `<div class="tags" role="group" aria-label="${title}">${act === "only" ? `<span class="mute">Show</span>` : ""}${tags.map((t) => `<button class="text" id="${act}-${t}" data-do="${act}" data-tag="${t}" aria-pressed="${on.includes(t)}">${t}</button>`).join("")}</div>`;
+  const tagRow = (tags, on, act, title, why) => `<div class="tags" role="group" aria-label="${title}">${act === "only" ? `<span class="mute">Show</span>` : ""}${tags.map((t) => `<button class="text" id="${act}-${t}" data-do="${act}" data-tag="${t}" aria-pressed="${on.includes(t)}"${no(why)}>${t}</button>`).join("")}</div>`;
   let only = ""; // the tag to show lists for
   let size = 2000, legends = false, season = D.seasons.at(-1).id;
   const seasonSelect = (id, value) => `<select id="${id}">${[...D.seasons].reverse().map((s) => `<option value="${s.id}"${s.id === value ? " selected" : ""}>${s.id}</option>`).join("")}</select>`;
@@ -81,10 +83,12 @@
   const fold = (id, title, body) => `<details data-fold="${id}"${folds.has(id) ? " open" : ""}><summary id="fold-${id}">${title}</summary>${body}</details>`;
   // An army and its pin. `at` tells apart the places one army can show in.
   const row = (a, at, pinned, sub) => `<div class="pick"><button class="army" id="army-${at}-${a.id}" data-do="start" data-id="${a.id}"><b>${esc(a.n)}</b>${sub ? esc(sub) : ""}</button><button class="pin" id="pin-${at}-${a.id}" data-do="pin" data-id="${a.id}" aria-pressed="${pinned.includes(a.id)}" aria-label="Pin ${esc(a.n)} to the top">${PIN}</button></div>`;
+  const card = ({ id, list }) => `<li class="card ${theme(A.armies.get(list.army))}"><button class="open" id="open-${id}" data-do="open" data-id="${id}"><b>${esc(list.name || A.armies.get(list.army).n)}</b>${esc(armyName(list))}, ${num(A.points(list).total)}/${num(list.limit)}${A.seasonOf(list).id === D.seasons.at(-1).id ? "" : `, ${A.seasonOf(list).id}`}${tagsOf(list).length ? `<span class="tags">${tagsOf(list).map((t) => `<i>${t}</i>`).join(" ")}</span>` : ""}${C.on ? `<small class="seen">${seenBy(saved[id])}</small>` : ""}</button><div class="acts">${unsaved(saved[id]) ? `<button class="text main" id="save-${id}" data-do="save-card" data-id="${id}">Save</button>` : ""}<button class="text" id="ren-${id}" data-do="rename" data-id="${id}">Rename</button><button class="text" id="copy-${id}" data-do="duplicate" data-id="${id}">Copy</button><button class="text" id="del-${id}" data-do="delete" data-id="${id}">Delete</button></div></li>`;
   function startPage() {
     const pinned = pins();
     const tops = pinned.map((id) => A.armies.get(id)).sort((a, b) => a.n.localeCompare(b.n));
-    const mine = Object.values(saved).filter((r) => !r.gone && usable(r)).sort((a, b) => b.t - a.t);
+    const all = Object.values(saved).filter((r) => !r.gone && usable(r)).sort((a, b) => b.t - a.t);
+    const drafts = all.filter((r) => C.on && (unsaved(r) || r.send)), mine = all.filter((r) => !drafts.includes(r));
     const used = TAGS.filter((t) => mine.some((r) => tagsOf(r.list).includes(t)));
     if (!used.includes(only)) only = "";
     const stale = Object.values(saved).filter((r) => !r.gone && !usable(r)).length;
@@ -94,7 +98,8 @@
       <section class="band start">
         <h1>List Builder</h1><p>Age of Sigmar 4th edition</p>
         ${C.on ? `<div class="acts go"><button class="main" id="ideas" data-do="ideas">Search public lists</button>${account ? "" : `<button id="sign-in" data-do="sign-in">Sign in</button>`}</div>${accountLine()}` : ""}
-        ${mine.length ? `<h2>Your lists</h2>${used.length ? tagRow(used, [only], "only", "Show lists tagged") : ""}<ul class="saved">${mine.filter((r) => !only || tagsOf(r.list).includes(only)).map(({ id, list }) => `<li class="card ${theme(A.armies.get(list.army))}"><button class="open" id="open-${id}" data-do="open" data-id="${id}"><b>${esc(list.name || A.armies.get(list.army).n)}</b>${esc(armyName(list))}, ${num(A.points(list).total)}/${num(list.limit)}${A.seasonOf(list).id === D.seasons.at(-1).id ? "" : `, ${A.seasonOf(list).id}`}${tagsOf(list).length ? `<span class="tags">${tagsOf(list).map((t) => `<i>${t}</i>`).join(" ")}</span>` : ""}${C.on ? `<small class="seen">${seenBy(saved[id])}</small>` : ""}</button><div class="acts"><button class="text" id="ren-${id}" data-do="rename" data-id="${id}">Rename</button><button class="text" id="copy-${id}" data-do="duplicate" data-id="${id}">Copy</button><button class="text" id="del-${id}" data-do="delete" data-id="${id}">Delete</button></div></li>`).join("")}</ul><h2>Start another</h2>` : "<h2>Start a list</h2>"}
+        ${drafts.length ? `<h2>Not saved yet</h2><p class="note">Only in this browser until you save.</p><ul class="saved">${drafts.map(card).join("")}</ul>` : ""}
+        ${mine.length ? `<h2>Your lists</h2>${C.on && !account ? `<p class="note">You saved these without an account. Sign in so you don't lose access to them if this browser's data is cleared.</p>` : ""}${used.length ? tagRow(used, [only], "only", "Show lists tagged") : ""}<ul class="saved">${mine.filter((r) => !only || tagsOf(r.list).includes(only)).map(card).join("")}</ul>` : ""}<h2>Start ${all.length ? "another" : "a list"}</h2>
         ${publicNote()}
         <button id="import" data-do="import">Import a list</button>
         ${stale ? `<p class="bad">${stale} saved ${stale > 1 ? "lists use" : "list uses"} units that aren't in this version of the data, so can't be opened.</p>` : ""}
@@ -218,11 +223,11 @@
     $("app").innerHTML = `
       <header>
         <nav><button id="home" data-do="home">All lists</button><button id="undo" data-do="undo"${undo.length ? "" : " disabled"}>Undo</button><button id="text" data-do="text">Copy as text</button></nav>
-        <div class="top"><div class="title"><label for="name">List name</label><input id="name" placeholder="Name this list" autocomplete="off" enterkeyhint="done" maxlength="80" value="${esc(list.name)}"><p>${esc(armyName(list))}</p>${tagRow(TAGS, tagsOf(list), "tag", "Tags")}${visibility(saved[openId])}</div>
+        <div class="top"><div class="title"><label for="name">List name</label><input id="name" placeholder="Name this list" autocomplete="off" enterkeyhint="done" maxlength="80" value="${esc(list.name)}"><p>${esc(armyName(list))}</p>${tagRow(TAGS, tagsOf(list), "tag", "Tags", C.on && saved[openId].fresh ? "Save this list to tag it" : "")}${visibility(saved[openId])}</div>
         <div class="sum"><strong>${num(total)}</strong> of ${num(list.limit)} points</div></div>
         <div class="meter"><i style="width:${Math.min(100, (total / list.limit) * 100)}%"></i></div>
       </header>
-      <div id="status" class="band${over > 0 ? " over" : ""}" role="status"><span>${status}</span><span class="left">${over > 0 ? `${num(over)} over` : `${num(list.limit - total)} left`}<span id="save-slot">${saveButton()}</span></span></div>
+      <div id="status" class="band${over > 0 ? " over" : ""}" role="status"><div><span>${status}</span><span>${over > 0 ? `${num(over)} over` : `${num(list.limit - total)} left`}</span></div>${C.on ? `<div id="save-slot">${saveButton()}</div>` : ""}</div>
       <main class="band cols"><div>
         ${issues.length || hints.length ? `<ul class="issues">${issues.map((i) => `<li class="${i.level === "todo" ? "" : "bad"}"><b>${esc(i.msg)}</b></li>`).join("")}${hints.map((h) => `<li class="mute">${esc(h)}</li>`).join("")}</ul>` : ""}
         ${list.regiments.map((g) => regiment(list, g)).join("")}
@@ -314,8 +319,8 @@
   const live = (r) => usable(r) && !r.gone;
   // Nothing goes to the server until it's saved, deleted, or made public or private.
   const needsSend = (r) => !!r.send && !!(account || r.pub);
-  // A list that's only kept in this browser has nothing to save.
-  const unsaved = (r) => C.on && !!r && live(r) && !!r.dirty && !r.send && !!(account || r.pub);
+  // The browser only holds these until they're saved.
+  const unsaved = (r) => C.on && !!r && live(r) && !!(r.dirty || r.fresh) && !r.send;
   const settled = { send: false, dirty: false, base: undefined, fresh: false };
 
   function sync() {
@@ -382,16 +387,16 @@
   }
   const publicNote = () => (C.on ? `<p class="note">New lists are public. Once you save one that's finished and breaks no rules, anyone with an account can find it. You can save ${C.DAILY} new lists a day. ${account ? "You can make any list private." : "To make one private, sign in."}</p>` : "");
 
-  const seenBy = (r) => (needsSend(r) ? "Waiting to be saved" : unsaved(r) || (r.fresh && (account || r.pub)) ? (r.fresh ? "Draft, not saved yet" : `${r.pub ? "Public" : "Private"}, with changes you haven't saved`) : r.pub ? (r.live ? "Public" : r.hold ? "Copy, not public until you change it" : "Not public yet") : account ? "Private" : "Only in this browser");
+  const seenBy = (r) => (r.send ? "Waiting to be saved" : unsaved(r) ? (r.fresh ? "Unsaved draft" : "Unsaved changes") : r.pub ? (r.live ? "Public" : r.hold ? "Copy, not public until you change it" : "Not public yet") : "Private");
   function visibility(r) {
     if (!C.on) return "";
     const ok = A.finished(r.list), draft = unsaved(r) || r.fresh;
     const notYet = "finished, breaks no rules and is saved";
-    const say = !r.pub ? (account ? "Private. Only you can see this list." : "Only in this browser. Nobody else can see this list.")
+    const say = !r.pub ? (account ? "Private. Only you can see this list." : "Private, and only in this browser until you save it.")
       : r.live ? `Public. Anyone with an account can find this list, and anyone with its link can open it.${draft ? " They see it as you last saved it." : ""}`
       : r.hold ? "This is a copy. It will be public once you change it and save it."
       : !ok ? `This will be public once it's ${notYet}.` : draft ? "This will be public once you save it." : trouble ? "Waiting to be made public." : "Making this public…";
-    return `<div class="vis"><span>${say}</span><div class="acts">${r.pub && r.live ? `<button class="text" id="link" data-do="link" data-id="${esc(r.id)}">Copy link</button>` : ""}${r.pub ? `<button class="text" id="private" data-do="private">Make private</button>` : `<button class="text" id="public" data-do="public">Make public</button>`}</div></div>`;
+    return `<div class="vis"><span>${say}</span><div class="acts">${r.pub ? `<button class="text" id="link" data-do="link" data-id="${esc(r.id)}"${no(r.live ? "" : draft ? "Save this list to get a link" : "This list gets a link once it's public")}>Copy link</button>` : ""}${r.pub ? `<button class="text" id="private" data-do="private">Make private</button>` : `<button class="text" id="public" data-do="public">Make public</button>`}</div></div>`;
   }
   function setPublic(pub) {
     const r = saved[openId], t = Date.now();
@@ -404,23 +409,33 @@
   const LIMIT = `You've saved ${C.DAILY} new lists today, the most allowed. This one is a draft in this browser, so save it tomorrow.`;
   function saveButton() {
     const r = saved[openId];
-    if (!C.on || !r || !(account || r.pub)) return "";
-    const can = (r.dirty || r.fresh) && !r.send;
-    return `<button class="main" id="save" data-do="save"${can ? "" : " disabled"}>${can ? "Save" : r.send ? (trouble ? "Waiting" : "Saving…") : "Saved"}</button>`;
+    if (!C.on || !r) return "";
+    const can = unsaved(r);
+    return `${can ? "<span>Not saved</span>" : ""}<button class="main" id="save" data-do="save"${can ? "" : " disabled"}>${can ? "Save" : r.send ? (trouble ? "Waiting" : "Saving…") : "Saved"}</button>`;
   }
+  let asking = null; // the list a question about saving is for
   async function save(id) {
     if (trouble === "sign-in") return showSignIn("You've been signed out. Sign in again to save this list.");
+    if (!account && !saved[id].pub) {
+      asking = id;
+      return dialog("Save this list?", `<p>Without an account, the lists you save are public. Anyone with an account can find them once they're finished.</p><p class="acts"><button class="main" id="save-public" data-do="save-public">Save as public</button><button id="save-sign-in" data-do="save-sign-in">Sign in to save it privately</button></p>`, "Cancel");
+    }
     saved[id] = { ...saved[id], t: Date.now(), send: true };
     keep(); draw();
     await sync();
     const r = saved[id];
     if (!r || r.gone) return;
     draw();
+    // Once, straight after someone sees what saving gets them.
+    if (!account && !r.send && !r.dirty && !local.get(ASKED) && !$("picker").open) {
+      local.set(ASKED, true);
+      return showSignIn("Sign in with Google to open this list on your other devices, make it private and search everyone's public lists. Without an account, clearing this browser's data means you can't change or delete the lists you've saved.", "Saved", "Not now");
+    }
     toast(limited && r.dirty ? LIMIT : r.send ? "Couldn't reach the server. It will be saved when you're back online." : r.live && A.finished(r.list) ? "Saved, and public" : "Saved");
   }
   function askToSave() {
     const r = saved[openId];
-    dialog("Save your changes?", `<p>${esc(r.list.name || "This list")} has changes you haven't saved.</p><p class="acts"><button class="main" id="leave-save" data-do="leave-save">Save</button><button id="leave-draft" data-do="leave-draft">Keep as a draft in this browser</button><button id="leave-discard" data-do="leave-discard">${r.fresh ? "Delete this list" : "Discard the changes"}</button></p>`, "Keep editing");
+    dialog("Save your changes?", `<p>${esc(r.list.name || "This list")} has changes you haven't saved.</p><p class="acts"><button class="main" id="leave-save" data-do="leave-save">Save</button><button id="leave-discard" data-do="leave-discard">${r.fresh ? "Delete this list" : "Discard the changes"}</button></p>`, "Keep editing");
   }
   function discard() {
     const r = saved[openId], id = openId;
@@ -431,7 +446,7 @@
     keep(); draw(); toast("Changes discarded");
   }
   // Closing the tab. Phones often don't ask, but the draft is there next time.
-  addEventListener("beforeunload", (e) => { const r = saved[openId]; if (!leaving && route() === null && (unsaved(r) || r?.send)) e.preventDefault(); });
+  addEventListener("beforeunload", (e) => { const r = saved[openId]; if (!leaving && route() === null && ((unsaved(r) && r.dirty) || r?.send)) e.preventDefault(); });
 
   function dialog(title, body, close = "Done") {
     picking = null;
@@ -442,9 +457,9 @@
     console.warn(e);
     if ($("dialog-error")) $("dialog-error").textContent = "That didn't work. Check your connection and try again.";
   };
-  function showSignIn(why = "Sign in to save your lists to an account, so they're on all your devices, and to search public lists.") {
+  function showSignIn(why = "Sign in to save your lists to an account, so they're on all your devices, and to search public lists.", title = "Sign in", close = "Cancel") {
     const n = Object.values(saved).filter(live).length;
-    dialog("Sign in", `<p>${why}</p>${n ? `<p>The ${n > 1 ? `${n} lists` : "list"} in this browser will be added to your account. Lists that aren't public now will stay private.</p>` : ""}<p><button class="main" id="google" data-do="google" disabled>Sign in with Google</button></p><p class="mute">Google shares your name, email address and profile picture. None of them are shown to anyone else. <button class="text" data-do="about">Privacy</button></p>`, "Cancel");
+    dialog(title, `<p>${why}</p>${n ? `<p>The ${n > 1 ? `${n} lists` : "list"} in this browser will be added to your account. Lists that aren't public now will stay private.</p>` : ""}<p><button class="main" id="google" data-do="google" disabled>Sign in with Google</button></p><p class="mute">Google shares your name, email address and profile picture. None of them are shown to anyone else. <button class="text" data-do="about">Privacy</button></p>`, close);
     C.load().then(() => { if ($("google")) $("google").disabled = false; }, failed);
   }
   async function signIn(button) {
@@ -499,7 +514,7 @@
   }
   function showAbout() {
     dialog("Privacy", `
-      <h3>Without an account</h3><p>Your lists are saved in this browser. Finished lists are also public once you save them, unless this page says a list is only in this browser. To change or remove a public list, use the browser you made it in. If you clear this site's data, you lose that, so sign in if you want to keep control of your lists.</p>
+      <h3>Without an account</h3><p>Lists you save are kept in the site's database, and are public once they're finished. This browser holds your unsaved changes, and is the only place you can change or delete those lists from. If you clear this site's data you lose that, so sign in to keep control of them.</p>
       <h3>With an account</h3><p>Google gives this site your name, email address and profile picture. They're used only to sign you in. Lists you save go to your account, and private ones can only be opened by you and whoever runs this site.</p>
       <h3>Public lists</h3><p>Anyone with an account can find a public list, and anyone with its link can open it. They can see its name and tags, and copy it. It doesn't show who made it, so leave out anything personal. Making a list private or deleting it takes it out of the search, but not out of copies people have made.</p>
       <h3>Where it's kept</h3><p>In a database hosted by Supabase, which also receives your IP address when you search, save, sign in or open a public list. There are no adverts or tracking.</p>
@@ -612,10 +627,17 @@
     tag: (b) => change((l) => { l.tags = TAGS.filter((t) => tagsOf(l).includes(t) !== (t === b.tag)); }),
     only: (b) => { only = only === b.tag ? "" : b.tag; draw(); },
     rename: (b) => { show(b.id); $("name").focus(); $("name").select(); },
-    home: () => { if (unsaved(saved[openId])) askToSave(); else show(null); },
+    home: () => {
+      const r = saved[openId];
+      if (unsaved(r) && r.dirty) return askToSave();
+      if (unsaved(r)) { delete saved[openId]; keep(); } // started, but nothing in it
+      show(null);
+    },
+    "save-card": (b) => save(b.id),
+    "save-public": () => { const id = asking, t = Date.now(); $("picker").close(); saved[id] = { ...saved[id], pub: true, pubT: t }; save(id); },
+    "save-sign-in": () => showSignIn("Sign in to save this list privately."),
     save: () => save(openId),
     "leave-save": () => { const id = openId; $("picker").close(); show(null); save(id); },
-    "leave-draft": () => { $("picker").close(); show(null); toast("Kept as a draft in this browser"); },
     "leave-discard": discard,
     "sign-out-lose": () => signOut(null, null, true),
     duplicate: (b) => { const l = structuredClone(saved[b.id].list); l.name = `${l.name || A.armies.get(l.army).n} copy`; create(l, { pub: !!saved[b.id].pub, hold: true }); },
