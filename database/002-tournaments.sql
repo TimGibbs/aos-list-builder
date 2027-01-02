@@ -19,6 +19,7 @@ create table if not exists public.tournament_lists (
   season text,
   points_limit int,
   points int,                          -- the total written on the list
+  points_from date,                    -- the points update it was written for. Null if it can't be told
   wins int not null,
   draws int not null,
   losses int not null,
@@ -61,14 +62,16 @@ revoke all on public.tournaments, public.tournament_lists, public.tournament_uni
 
 create or replace view stats.tournament_lists as
   select l.id, t.name as tournament, t.starts_on, t.players, t.rounds, l.faction, a.name as army, a.alliance, l.season, l.points_limit, l.points,
-    l.wins, l.draws, l.losses, l.missed_units, l.missed_options
+    l.wins, l.draws, l.losses, l.missed_units, l.missed_options, l.points_from,
+    -- Null when the event was too soon after the newest update to tell.
+    case when t.starts_on < stats.latest_points(l.army_id) then false else l.points_from >= stats.latest_points(l.army_id) end as on_current_points
   from public.tournament_lists l join public.tournaments t on t.id = l.tournament_id left join public.armies a on a.id = l.army_id;
 create or replace view stats.tournament_units as
   select l.id as list_id, l.tournament, l.starts_on, l.players, l.army, l.alliance, l.season, l.wins, l.draws, l.losses,
-    d.name as unit, d.family, u.section, u.regiment, u.is_leader, u.is_general, u.is_reinforced, u.points
+    d.name as unit, d.family, u.section, u.regiment, u.is_leader, u.is_general, u.is_reinforced, u.points, l.on_current_points
   from stats.tournament_lists l join public.tournament_units u on u.list_id = l.id left join public.units d on d.id = u.unit_id;
 create or replace view stats.tournament_options as
   select l.id as list_id, l.tournament, l.starts_on, l.players, l.army, l.alliance, l.season, l.wins, l.draws, l.losses,
-    o.kind, o.name as option, o.points, d.name as unit
+    o.kind, o.name as option, o.points, d.name as unit, l.on_current_points
   from stats.tournament_lists l join public.tournament_options x on x.list_id = l.id left join public.options o on o.id = x.option_id
     left join public.tournament_units u on u.list_id = l.id and u.position = x.unit_position left join public.units d on d.id = u.unit_id;

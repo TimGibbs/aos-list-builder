@@ -78,6 +78,7 @@ After that it runs every Monday, and goes back three weeks before the newest eve
 - **Only successful lists:** Listhammer shows players who lost one game at most, at singles events with 5 or more rounds and 16 or more players. These lists can say what's popular among them, but not which units win more often.
 - **No player names:** names, and the text a player submitted, aren't stored. Nor is Listhammer's own id for a list, only a hash of it.
 - **Prices are ours:** a unit's points are from `data.js` when it was imported, even if the list says otherwise. A list's total is the one written on it.
+- **Older points are flagged:** `on_current_points` is false for a list from before the newest points update. Lists are often locked before an event, so for two weeks after an update the list's total decides: it's current if it matches what the list costs now. It's null where that can't be told, such as a list that couldn't all be read.
 - **Some parts can't be read:** a unit that has left the game, a typing mistake, or a list that was uploaded as a picture. `missed_units = 0 and army is not null` keeps the lists where every unit was read.
 
 ```sql

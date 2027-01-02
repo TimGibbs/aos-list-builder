@@ -52,6 +52,11 @@ test("every layout gives the same list", () => {
   }
 });
 
+test("regiments without a number are still apart", () => {
+  const r = convert(row(APP.replace("General's Regiment", "Roster Regiment").replace("Regiment 1", "Roster Regiment")));
+  assert.deepEqual([shape(r), r.list.missed_units], [WANT, 0]);
+});
+
 test("points are ours, except the total", () => {
   const r = convert(row(APP.replace("Clanrats (150)", "Clanrats (999)")));
   assert.equal(r.units[3].points, D.units.find((u) => u.n === "Clanrats").p);
@@ -77,4 +82,20 @@ test("it stops at the first page that's all too old, and on a bad answer", async
   assert.deepEqual([rows.length, asked.length], [1, 2]);
   await assert.rejects(download("", async () => ({ ok: false, status: 500 }), 0), /500/);
   await assert.rejects(download("", async () => ({ ok: true, json: async () => ({ result: [], totalCount: 0 }) }), 0), /no lists/);
+});
+
+test("a list is dated by its event, or by its total soon after an update", () => {
+  const saved = D.points.splice(0, D.points.length, { date: "2030-01-01", n: "A" }, { date: "2030-03-01", n: "B" }, { date: "2030-06-01", n: "C" });
+  const on = (date, text = APP) => convert(row(text, { startDate: date })).list.points_from;
+  const costs = (n) => APP.replace("2000/2000", `${n}/2000`);
+  const A = globalThis.AOS, now = A.points(A.parse(APP).list).total;
+  try {
+    assert.equal(on("2030-02-28"), "2030-01-01");
+    assert.equal(on("2030-03-05"), null, "B isn't the newest, so its prices aren't known");
+    assert.equal(on("2030-03-15"), "2030-03-01");
+    assert.equal(on("2030-06-03", costs(now)), "2030-06-01");
+    assert.equal(on("2030-06-03", costs(now + 10)), "2030-03-01");
+    assert.equal(on("2030-06-03", costs(now).replace("Clanrats (150)", "Rat King (150)")), null);
+    assert.equal(on("2030-06-15", costs(now + 10)), "2030-06-01");
+  } finally { D.points.splice(0, D.points.length, ...saved); }
 });

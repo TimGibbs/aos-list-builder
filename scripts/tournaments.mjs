@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 await import("../data.js");
 await import("../rules.js");
-const A = globalThis.AOS;
+const A = globalThis.AOS, D = globalThis.AOS_DATA;
 
 const URL_ = "https://listhammer.info/api/recentLists?gameType=aos&page=";
 const PAUSE = 2000, MOST_PAGES = 200;
@@ -28,7 +28,7 @@ const LABELS = [
   [/^(battle tactics?( cards?)?|tactiques de bataille)$/i, "Battle Tactics Cards"],
   [/^faction terrain$/i, "Faction Terrain"]
 ];
-const SECTION = /^(general['’]s regiment|regiments? #?\d+|regiments? of renown|auxiliary units?|auxiliaries|faction terrain)$/i;
+const SECTION = /^(roster regiment|general['’]s regiment|regiments? #?\d+|regiments? of renown|auxiliary units?|auxiliaries|faction terrain)$/i;
 const FOOTER = /^(created|exported|generated|créé) (with|avec)\b/i;
 const BULLET = /^[•*·‣●◦○~-]\s*/;
 const SEASONAL = { aqshy: "Scourge of Aqshy", ghyran: "Scourge of Ghyran", soa: "Scourge of Aqshy", sog: "Scourge of Ghyran" };
@@ -45,7 +45,7 @@ export function tidy(text, faction, formation) {
   for (const raw of end < 0 ? lines : lines.slice(0, end)) {
     const l = raw.replace(/^(\*\*|-{2,}|={2,})\s*(.*?)\s*(\*\*|-{2,}|={2,})$/, "$2").trim();
     if (!l || /^[\\`*=_–—-]+$/.test(l)) continue;
-    if (SECTION.test(l)) { where = l.replace("#", ""); body.push(where); continue; }
+    if (SECTION.test(l)) { where = l.replace("#", "").replace(/^roster regiment$/i, "Regiment 1"); body.push(where); continue; }
     if (/^regiments$/i.test(l)) continue;
     if (!where) {
       const total = l.match(/(\d+)\s*\/\s*(\d+)(?:\s*(?:pts|points)\b.*)?$/i);
@@ -78,11 +78,23 @@ export function tidy(text, faction, formation) {
   return { text: [...top, ...body].join("\n"), units, points };
 }
 
+// The date of the points update a list was written for, or null if it can't be told.
+// Lists are often locked a week or two before the event, so soon after an update the
+// event's date doesn't say which points a list is on. If that's the newest update, the
+// total does: it either matches what the list costs now, or it doesn't.
+const LOCKED_BEFORE = 14; // days
+function pointsFrom(list, written, readAll, date) {
+  const all = D.points.filter((u) => !u.a || u.a.includes(list.army)).map((u) => u.date), before = all.filter((d) => d <= date), on = before.at(-1);
+  if (!on || Date.parse(date) - Date.parse(on) >= LOCKED_BEFORE * 864e5) return on || null;
+  if (on !== all.at(-1) || !readAll || written === null) return null;
+  return A.points(list).total === written ? on : before.at(-2) || null;
+}
+
 // One of Listhammer's rows as rows for our tables, with no name in them.
 export function convert(row) {
   const id = createHash("sha256").update(`listhammer:${row.listId}`).digest("hex").slice(0, 24);
   const list = {
-    id, tournament_id: row.eventId, faction: row.faction || "Unknown", army_id: null, season: null, points_limit: null, points: null,
+    id, tournament_id: row.eventId, faction: row.faction || "Unknown", army_id: null, season: null, points_limit: null, points: null, points_from: null,
     wins: row.wins ?? 0, draws: row.draws ?? 0, losses: row.losses ?? 0, missed_units: 0, missed_options: 0
   };
   const out = { tournament: { id: row.eventId, name: row.eventName, starts_on: row.startDate, players: row.numberOfPlayers, rounds: row.numberOfRounds }, list, units: [], options: [] };
@@ -93,6 +105,7 @@ export function convert(row) {
   const read = l.regiments.reduce((n, g) => n + g.units.length, 0) + l.aux.length;
   Object.assign(list, { army_id: l.army, season: l.season, points_limit: l.limit, points: t.points, missed_units: Math.max(0, t.units - read) });
   list.missed_options = Math.max(0, missed.length - list.missed_units);
+  list.points_from = pointsFrom(l, t.points, !list.missed_units && !list.missed_options, row.startDate.slice(0, 10));
 
   const add = (u, section, regiment, leads) => {
     const position = out.units.length + 1;
