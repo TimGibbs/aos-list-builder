@@ -62,6 +62,34 @@ order by army, lists desc;
 
 To take down someone's public list: `update lists set is_public = false, visibility_ms = 9999999999999 where id = '...'`. The id is the end of its link.
 
+### Tournament lists
+
+`database/002-tournaments.sql` adds tables for tournament lists and results from [Listhammer](https://listhammer.info), kept apart from saved lists and never shown on the page. Thank you to Listhammer for letting fan projects use its data. If you show any of it, credit them.
+
+To set it up:
+
+1. Run `database/002-tournaments.sql` in the SQL editor, after `names.sql`.
+2. In Supabase, press **Connect** and copy the **Session pooler** connection string, with your database password in it.
+3. In this repository's **Settings > Secrets and variables > Actions**, add it as a secret named `DATABASE_URL`. It gives full access to the database, so don't put it anywhere else.
+4. Under **Actions > Tournament lists**, press **Run workflow**. The first run gets everything Listhammer has.
+
+After that it runs every Monday, and goes back three weeks before the newest event it has, to pick up corrections. GitHub pauses scheduled runs in a public repository after 60 days without a commit, and the same page turns them back on. The next run catches up on what was missed.
+
+- **Only successful lists:** Listhammer shows players who lost one game at most, at singles events with 5 or more rounds and 16 or more players. These lists can say what's popular among them, but not which units win more often.
+- **No player names:** names, and the text a player submitted, aren't stored. Nor is Listhammer's own id for a list, only a hash of it.
+- **Prices are ours:** a unit's points are from `data.js` when it was imported, even if the list says otherwise. A list's total is the one written on it.
+- **Some parts can't be read:** a unit that has left the game, a typing mistake, or a list that was uploaded as a picture. `missed_units = 0 and army is not null` keeps the lists where every unit was read.
+
+```sql
+-- The share of each army's tournament lists that take each unit
+with lists as (select * from stats.tournament_lists where army is not null and missed_units = 0),
+  totals as (select army, count(*) as total from lists group by army)
+select u.army, u.family as unit, count(distinct u.list_id) as lists, round(100.0 * count(distinct u.list_id) / t.total) as percent
+from stats.tournament_units u join lists l on l.id = u.list_id join totals t on t.army = u.army
+group by u.army, u.family, t.total
+order by u.army, lists desc;
+```
+
 ### Moving to another database
 
 The tables are standard Postgres, and everything about them is in `database/`. To grow on Supabase, upgrade the project. To go elsewhere, copy the data with `pg_dump`. What depends on Supabase is the accounts at the top of `001-setup.sql`, and `cloud.js`, which is the only file on the page that talks to it. Accounts are the harder part, as people would need matching to their new sign-ins.
@@ -84,8 +112,9 @@ The app's export leaves out some things, such as the stages of a Seraphon Great 
 | `app.js`, `index.html`, `style.css` | The page. It has the same look as [aos-trackers](https://github.com/TimGibbs/aos-trackers). |
 | `themes.css` | Each faction's colours, made from aos-trackers by `scripts/build-themes.mjs`. |
 | `icons/` | The site icon. `icon.svg` is for browser tabs and `home-screen.svg` for phone home screens. If you change one, export its PNG again: `icon-32.png` or `home-screen-180.png`. |
-| `rules.test.mjs` | Tests for the rules. |
+| `rules.test.mjs`, `tournaments.test.mjs` | Tests for the rules, and for reading tournament lists. |
 | `scripts/build-data.mjs` | Makes `data.js` from the app's data dump and the list of our ids, neither of which is kept here. |
+| `scripts/tournaments.mjs` | Gets tournament lists from Listhammer. `.github/workflows/tournaments.yml` runs it every Monday. |
 
 ## Updating the data
 
