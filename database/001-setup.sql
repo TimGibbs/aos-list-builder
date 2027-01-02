@@ -46,6 +46,13 @@ create table if not exists public.options (
   points int
 );
 
+-- When points changed, with every update kept.
+create table if not exists public.points_updates (
+  date date primary key,
+  name text not null,
+  army_ids text[]                      -- the armies it changed. Null for all of them
+);
+
 -- ---------- Lists ----------
 
 create table if not exists public.lists (
@@ -70,6 +77,8 @@ create table if not exists public.lists (
   contains text[] not null default '{}', -- unit families and Regiment of Renown, for searching
   body jsonb                           -- the list just as the page uses it
 );
+alter table public.lists add column if not exists dated date;       -- the day its units or choices last changed
+alter table public.lists add column if not exists points_from date; -- the points update it was made on
 create index if not exists lists_owner on public.lists (owner, updated_at);
 create index if not exists lists_newest on public.lists (published_at desc, id desc) where is_listed;
 create index if not exists lists_contains on public.lists using gin (contains);
@@ -112,6 +121,7 @@ create table if not exists public.moves (
 
 -- No policies, so the API can't read or change any table directly.
 alter table public.people enable row level security;
+alter table public.points_updates enable row level security;
 alter table public.armies enable row level security;
 alter table public.units enable row level security;
 alter table public.options enable row level security;
@@ -120,7 +130,7 @@ alter table public.list_units enable row level security;
 alter table public.list_options enable row level security;
 alter table public.new_lists enable row level security;
 alter table public.moves enable row level security;
-revoke all on public.people, public.armies, public.units, public.options, public.lists, public.list_units, public.list_options, public.new_lists, public.moves from anon, authenticated;
+revoke all on public.people, public.points_updates, public.armies, public.units, public.options, public.lists, public.list_units, public.list_options, public.new_lists, public.moves from anon, authenticated;
 
 -- ---------- Saving ----------
 
@@ -157,16 +167,16 @@ begin
     shown_ms := old.visibility_ms;
   end if;
 
-  insert into public.lists as l (id, owner, name, army_id, season, points_limit, points, tags, is_public, is_finished, is_copy, edited_ms, visibility_ms, body)
+  insert into public.lists as l (id, owner, name, army_id, season, points_limit, points, tags, is_public, is_finished, is_copy, edited_ms, visibility_ms, dated, points_from, body)
   values (
     p_id, me, trim(coalesce(p_body ->> 'name', '')), p_body ->> 'army', p_body ->> 'season', (p_body ->> 'limit')::int, p_points,
     array(select jsonb_array_elements_text(coalesce(p_body -> 'tags', '[]'))),
-    show_it, p_finished, p_copy, p_edited, shown_ms, p_body
+    show_it, p_finished, p_copy, p_edited, shown_ms, (p_body ->> 'dated')::date, (p_body ->> 'on')::date, p_body
   )
   on conflict (id) do update set
     name = excluded.name, army_id = excluded.army_id, season = excluded.season, points_limit = excluded.points_limit, points = excluded.points,
     tags = excluded.tags, is_public = excluded.is_public, is_finished = excluded.is_finished, is_copy = excluded.is_copy, is_deleted = false,
-    edited_ms = excluded.edited_ms, visibility_ms = excluded.visibility_ms, body = excluded.body, updated_at = clock_timestamp();
+    edited_ms = excluded.edited_ms, visibility_ms = excluded.visibility_ms, dated = excluded.dated, points_from = excluded.points_from, body = excluded.body, updated_at = clock_timestamp();
 
   delete from public.list_units where list_id = p_id;
   delete from public.list_options where list_id = p_id;
@@ -305,8 +315,13 @@ grant execute on function
 -- The same data with names instead of ids, and without who made each list. The web
 -- page can't reach these. Examples are in the README.
 create schema if not exists stats;
+-- The newest points update that changed an army.
+create or replace function stats.latest_points(army text) returns date language sql stable as $$
+  select max(date) from public.points_updates where army_ids is null or army = any (army_ids)
+$$;
 create or replace view stats.lists as
-  select l.id, l.name, a.name as army, a.alliance, l.season, l.points_limit, l.points, l.tags, l.is_public, l.is_finished, l.created_at, l.updated_at
+  select l.id, l.name, a.name as army, a.alliance, l.season, l.points_limit, l.points, l.tags, l.is_public, l.is_finished, l.created_at, l.updated_at,
+    l.dated, l.points_from, l.points_from >= stats.latest_points(l.army_id) as on_current_points
   from public.lists l left join public.armies a on a.id = l.army_id
   where not l.is_deleted and not l.is_copy;
 create or replace view stats.list_units as

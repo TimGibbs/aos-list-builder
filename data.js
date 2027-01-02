@@ -1,4 +1,9 @@
 globalThis.AOS_DATA = {
+"points":[
+{"date":"2026-06-29","n":"General's Handbook 2026-27"},
+{"date":"2026-09-23","n":"September 2026"},
+{"date":"2026-12-16","n":"December 2026"}
+],
 "seasons":[
 {"id":"2024-25","n":"General's Handbook 2024-25","cards":0,"free":true,"surcharge":0},
 {"id":"2025-26","n":"General's Handbook 2025-26","cards":2,"surcharge":20},

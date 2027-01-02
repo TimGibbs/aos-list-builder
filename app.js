@@ -24,6 +24,7 @@
   let saved = local.get(STORE) || {};
   // Lists from before there was anywhere to save them are drafts, and private until someone says otherwise.
   if (C.on) for (const r of Object.values(saved)) if (!r.gone && r.pub === undefined) Object.assign(r, { pub: false, pubT: 0, fresh: true, dirty: true });
+  for (const r of Object.values(saved)) if (!r.gone && usable(r) && !r.list.on) A.stampOld(r.list, r.t);
   let openId = local.get(OPEN);
   const keep = () => local.set(STORE, saved);
 
@@ -34,6 +35,7 @@
   const expanded = new Set();
   function commit(list, quiet) {
     const r = saved[openId];
+    if (!A.sameBuild(r.list, list)) A.stamp(list);
     saved[openId] = { ...r, id: openId, t: Date.now(), list, ...(C.on ? { hold: false, dirty: true, base: r.dirty ? r.base : r.list } : {}) };
     keep();
     if (!quiet) draw(); else if ($("save-slot")) $("save-slot").innerHTML = saveButton();
@@ -50,6 +52,7 @@
   // New lists are public, unless they're a copy of one that isn't.
   const create = (list, { pub = true, hold = false, dirty = true } = {}) => {
     const id = C.newId(), t = Date.now();
+    if (!list.on) A.stamp(list);
     saved[id] = { id, t, list, ...(C.on ? { pub, pubT: t, hold, dirty, fresh: true } : {}) };
     keep(); show(id);
   };
@@ -83,7 +86,15 @@
   const fold = (id, title, body) => `<details data-fold="${id}"${folds.has(id) ? " open" : ""}><summary id="fold-${id}">${title}</summary>${body}</details>`;
   // An army and its pin. `at` tells apart the places one army can show in.
   const row = (a, at, pinned, sub) => `<div class="pick"><button class="army" id="army-${at}-${a.id}" data-do="start" data-id="${a.id}"><b>${esc(a.n)}</b>${sub ? esc(sub) : ""}</button><button class="pin" id="pin-${at}-${a.id}" data-do="pin" data-id="${a.id}" aria-pressed="${pinned.includes(a.id)}" aria-label="Pin ${esc(a.n)} to the top">${PIN}</button></div>`;
-  const card = ({ id, list }) => `<li class="card ${theme(A.armies.get(list.army))}"><button class="open" id="open-${id}" data-do="open" data-id="${id}"><b>${esc(list.name || A.armies.get(list.army).n)}</b>${esc(armyName(list))}, ${num(A.points(list).total)}/${num(list.limit)}${A.seasonOf(list).id === D.seasons.at(-1).id ? "" : `, ${A.seasonOf(list).id}`}${tagsOf(list).length ? `<span class="tags">${tagsOf(list).map((t) => `<i>${t}</i>`).join(" ")}</span>` : ""}${C.on ? `<small class="seen">${seenBy(saved[id])}</small>` : ""}</button><div class="acts">${unsaved(saved[id]) ? `<button class="text main" id="save-${id}" data-do="save-card" data-id="${id}">Save</button>` : ""}<button class="text" id="ren-${id}" data-do="rename" data-id="${id}">Rename</button><button class="text" id="copy-${id}" data-do="duplicate" data-id="${id}">Copy</button><button class="text" id="del-${id}" data-do="delete" data-id="${id}">Delete</button></div></li>`;
+  const date = (d) => (d ? new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : "");
+  const oldPoints = (list) => (A.outdated(list) ? `<small class="old">Not on current points</small>` : "");
+  function pointsNotice(list, mine) {
+    const o = A.outdated(list);
+    if (!o) return "";
+    const sum = o.was === null ? `It comes to ${num(o.now)} now.` : o.was === o.now ? `It still comes to ${num(o.now)}.` : `It was ${num(o.was)} points and is now ${num(o.now)}.`;
+    return `<div class="old-points"><b>Not on current points</b><p>${mine ? "You last changed this" : "This was last changed"} on ${date(list.dated)}, on points from before the ${esc(o.update.n)} update (${date(o.update.date)}). ${sum}</p>${mine ? `<button class="text" id="repoint" data-do="repoint">Use current points</button>` : ""}</div>`;
+  }
+  const card = ({ id, list }) => `<li class="card ${theme(A.armies.get(list.army))}"><button class="open" id="open-${id}" data-do="open" data-id="${id}"><b>${esc(list.name || A.armies.get(list.army).n)}</b>${esc(armyName(list))}, ${num(A.points(list).total)}/${num(list.limit)}${A.seasonOf(list).id === D.seasons.at(-1).id ? "" : `, ${A.seasonOf(list).id}`}${tagsOf(list).length ? `<span class="tags">${tagsOf(list).map((t) => `<i>${t}</i>`).join(" ")}</span>` : ""}<small class="seen">${C.on ? `${seenBy(saved[id])}, ` : ""}${date(list.dated)}</small>${oldPoints(list)}</button><div class="acts">${unsaved(saved[id]) ? `<button class="text main" id="save-${id}" data-do="save-card" data-id="${id}">Save</button>` : ""}<button class="text" id="ren-${id}" data-do="rename" data-id="${id}">Rename</button><button class="text" id="copy-${id}" data-do="duplicate" data-id="${id}">Copy</button><button class="text" id="del-${id}" data-do="delete" data-id="${id}">Delete</button></div></li>`;
   function startPage() {
     const pinned = pins();
     const tops = pinned.map((id) => A.armies.get(id)).sort((a, b) => a.n.localeCompare(b.n));
@@ -223,12 +234,13 @@
     $("app").innerHTML = `
       <header>
         <nav><button id="home" data-do="home">All lists</button><button id="undo" data-do="undo"${undo.length ? "" : " disabled"}>Undo</button><button id="text" data-do="text">Copy as text</button></nav>
-        <div class="top"><div class="title"><label for="name">List name</label><input id="name" placeholder="Name this list" autocomplete="off" enterkeyhint="done" maxlength="80" value="${esc(list.name)}"><p>${esc(armyName(list))}</p>${tagRow(TAGS, tagsOf(list), "tag", "Tags", C.on && saved[openId].fresh ? "Save this list to tag it" : "")}${visibility(saved[openId])}</div>
+        <div class="top"><div class="title"><label for="name">List name</label><input id="name" placeholder="Name this list" autocomplete="off" enterkeyhint="done" maxlength="80" value="${esc(list.name)}"><p>${esc(armyName(list))}, ${date(list.dated)}</p>${tagRow(TAGS, tagsOf(list), "tag", "Tags", C.on && saved[openId].fresh ? "Save this list to tag it" : "")}${visibility(saved[openId])}</div>
         <div class="sum"><strong>${num(total)}</strong> of ${num(list.limit)} points</div></div>
         <div class="meter"><i style="width:${Math.min(100, (total / list.limit) * 100)}%"></i></div>
       </header>
       <div id="status" class="band${over > 0 ? " over" : ""}" role="status"><div><span>${status}</span><span>${over > 0 ? `${num(over)} over` : `${num(list.limit - total)} left`}</span></div>${C.on ? `<div id="save-slot">${saveButton()}</div>` : ""}</div>
       <main class="band cols"><div>
+        ${pointsNotice(list, true)}
         ${issues.length || hints.length ? `<ul class="issues">${issues.map((i) => `<li class="${i.level === "todo" ? "" : "bad"}"><b>${esc(i.msg)}</b></li>`).join("")}${hints.map((h) => `<li class="mute">${esc(h)}</li>`).join("")}</ul>` : ""}
         ${list.regiments.map((g) => regiment(list, g)).join("")}
         ${r ? `<section class="reg"><div class="head"><h3>${esc(r.n)}</h3><span>${num(A.points(list).renown)} points</span></div>${list.renown.units.map((u) => unitRow(list, u, "renown")).join("")}
@@ -590,7 +602,7 @@
         ${ideas.units.length || ideas.name ? `<div class="acts chosen">${ideas.units.map((n) => `<button class="text" aria-pressed="true" data-do="idea-drop" data-unit="${esc(n)}" aria-label="Remove ${esc(n)}">${esc(n)} ✕</button>`).join("")}${ideas.name ? `<button class="text" aria-pressed="true" data-do="idea-drop" aria-label="Remove the name">“${esc(ideas.name)}” in its name ✕</button>` : ""}</div>` : ""}
         ${tagRow(TAGS, [ideas.tag], "idea-tag", "Show lists tagged")}
       </section>
-      <main class="band" aria-live="polite"><ul class="saved">${(ideas.found || []).map(({ id, list }) => `<li class="card ${theme(A.armies.get(list.army))}"><button class="open" id="idea-${esc(id)}" data-do="idea" data-id="${esc(id)}"><b>${esc(list.name || A.armies.get(list.army).n)}</b>${summary(list)}<small class="seen">${esc(counted(A.everyUnit(list)))}</small>${tagList(list)}</button></li>`).join("")}</ul>
+      <main class="band" aria-live="polite"><ul class="saved">${(ideas.found || []).map(({ id, list }) => `<li class="card ${theme(A.armies.get(list.army))}"><button class="open" id="idea-${esc(id)}" data-do="idea" data-id="${esc(id)}"><b>${esc(list.name || A.armies.get(list.army).n)}</b>${summary(list)}<small class="seen">${esc(counted(A.everyUnit(list)))}</small><small class="seen">${date(list.dated)}</small>${oldPoints(list)}${tagList(list)}</button></li>`).join("")}</ul>
       ${ideas.busy ? `<p class="wait">Searching…</p>` : ideas.error ? `<p class="wait bad">${ideas.error} <button class="text" data-do="idea-again">Try again</button></p>` : ideas.next ? `<div class="new"><button id="idea-more" data-do="idea-more">Show more</button></div>` : ideas.found?.length ? "" : `<p class="wait">No public lists match. Try taking something out of the search.</p>`}</main>${FOOTER}`;
   }
   function ideaPage(x) {
@@ -603,8 +615,9 @@
     const facts = [["Battle formation", name(c.formations, list.formation)], ...Object.keys(LORES).map((k) => [LORES[k], name(c[k], list.lores[k])]), ["Faction terrain", name(c.terrain, list.terrain)], ["Battle tactics cards", list.cards.map((id) => name(c.cards, id)).join(", ")], ["Great Plan", list.army === A.SERAPHON && list.stages.filter(Boolean).join(", ")]].filter(([, v]) => v);
     $("app").innerHTML = `
       <section class="band start">${nav}
-        <h1>${esc(list.name || A.armies.get(list.army).n)}</h1><p>${summary(list)}</p>${tagList(list)}
+        <h1>${esc(list.name || A.armies.get(list.army).n)}</h1><p>${summary(list)}${list.dated ? `, ${date(list.dated)}` : ""}</p>${tagList(list)}
         <div class="acts go"><button class="main" id="idea-take" data-do="idea-take">Copy to your lists</button><button id="idea-text" data-do="idea-text">Copy as text</button><button id="idea-link" data-do="link" data-id="${esc(x.id)}">Copy link</button></div>
+        ${pointsNotice(list)}
         ${issues.length ? `<p class="bad">This was finished when it was made, but the points or rules have changed since: ${esc(issues[0].msg)}.</p>` : ""}
         ${facts.length ? `<dl>${facts.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>` : ""}
       </section>
@@ -627,6 +640,7 @@
     tag: (b) => change((l) => { l.tags = TAGS.filter((t) => tagsOf(l).includes(t) !== (t === b.tag)); }),
     only: (b) => { only = only === b.tag ? "" : b.tag; draw(); },
     rename: (b) => { show(b.id); $("name").focus(); $("name").select(); },
+    repoint: () => change(A.stamp),
     home: () => {
       const r = saved[openId];
       if (unsaved(r) && r.dirty) return askToSave();
