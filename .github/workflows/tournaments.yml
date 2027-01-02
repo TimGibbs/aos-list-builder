@@ -1,0 +1,34 @@
+# Adds new tournament lists from Listhammer to the database. See the README.
+name: Tournament lists
+on:
+  schedule:
+    - cron: "23 11 * * 1" # Mondays, as Listhammer asks, once the weekend's results are in
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: tournaments
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+    steps:
+      - name: Check the database is set up
+        id: ready
+        run: |
+          if [ -n "$DATABASE_URL" ]; then echo "yes=true" >> "$GITHUB_OUTPUT"
+          else echo "::notice::There's no DATABASE_URL secret yet, so nothing was imported."; fi
+      - if: steps.ready.outputs.yes
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - if: steps.ready.outputs.yes
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - if: steps.ready.outputs.yes
+        run: |
+          since=$(psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -Atc "select max(starts_on) - 21 from public.tournaments")
+          node scripts/tournaments.mjs $since > "$RUNNER_TEMP/tournaments.sql"
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f "$RUNNER_TEMP/tournaments.sql"
